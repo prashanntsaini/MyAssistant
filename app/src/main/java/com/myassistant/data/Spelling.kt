@@ -51,7 +51,31 @@ object Spelling {
         "डाउनलोड" to "download",
         "कोड" to "code",
         "बग" to "bug",
-        "एडिट" to "edit"
+        "एडिट" to "edit",
+        "नंबर" to "number",
+        "गेम" to "game",
+        "स्कोर" to "score",
+        "बिल" to "bill",
+        "पासवर्ड" to "password",
+        "पार्किंग" to "parking",
+        "क्लास" to "class",
+        "रिमाइंडर" to "reminder",
+        "स्क्रॉल" to "scroll",
+        "ओपन" to "open",
+        "प्ले" to "play",
+        "सर्च" to "search",
+        "नोटिफिकेशन" to "notification",
+        "बैटरी" to "battery",
+        "वॉल्यूम" to "volume",
+        "ब्राइटनेस" to "brightness",
+        "प्लीज" to "please",
+        "टीम" to "team",
+        "गुड" to "good",
+        "मॉर्निंग" to "morning",
+        "नाइट" to "night",
+        "ऑन" to "on",
+        "ऑफ" to "off",
+        "लिस्ट" to "list"
     )
     private val devanagari = Regex("[\\u0900-\\u0963\\u0971-\\u097F]+")
 

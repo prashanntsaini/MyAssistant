@@ -294,6 +294,39 @@ class UiController(
     }
 
     /** Swipes inside the middle of the screen, so the notification shade is never pulled down. */
+    /** A long, smooth scroll of the screen. "down" means further down the page. */
+    suspend fun smoothScroll(direction: String, times: Int): ActionResult {
+        val s = service ?: return ActionResult(false, NOT_ENABLED)
+        val w = context.resources.displayMetrics.widthPixels.toFloat()
+        val h = context.resources.displayMetrics.heightPixels.toFloat()
+        val down = direction != "up"
+        repeat(times.coerceIn(1, 10)) {
+            val packageName = root()?.packageName?.toString().orEmpty()
+            blocked(packageName)?.let { return ActionResult(false, it) }
+            val path = Path()
+            path.moveTo(w / 2, h * if (down) 0.78f else 0.25f)
+            path.lineTo(w / 2, h * if (down) 0.25f else 0.78f)
+            if (!s.gesture(path, 450)) return ActionResult(false, "Scroll failed.")
+            delay(700)
+        }
+        return ActionResult(true, "Scrolled $direction.")
+    }
+
+    /** Taps the first video or play button visible on the screen. */
+    suspend fun playOnScreen(): ActionResult {
+        service ?: return ActionResult(false, NOT_ENABLED)
+        val top = root() ?: return ActionResult(false, "The screen cannot be read right now.")
+        blocked(top.packageName?.toString().orEmpty())?.let { return ActionResult(false, it) }
+        val play = Regex("(^(play|play video|watch video|वीडियो चलाएं|चलाएं)$)|(play video$)", RegexOption.IGNORE_CASE)
+        var found: AccessibilityNodeInfo? = null
+        walk(top) { node ->
+            val label = (node.contentDescription ?: node.text)?.toString()?.trim().orEmpty()
+            if (found == null && node.isVisibleToUser && play.containsMatchIn(label)) found = clickableAncestor(node, false)
+        }
+        val tapped = found?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        return ActionResult(tapped, if (tapped) "Playing the video on the screen." else "No play button is visible.")
+    }
+
     suspend fun swipe(direction: String): ActionResult {
         val s = service ?: return ActionResult(false, NOT_ENABLED)
         val packageName = root()?.packageName?.toString().orEmpty()

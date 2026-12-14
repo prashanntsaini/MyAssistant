@@ -85,7 +85,7 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
             label = "screen"
         ) { target ->
             when (target) {
-                Screen.HOME -> HomeScreen(
+                Screen.HOME -> MainTabs(
                     viewModel,
                     onSettings = { go(Screen.SETTINGS) },
                     onPermissions = { go(Screen.PERMISSIONS) }

@@ -21,7 +21,7 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 enum class ReplyLanguage(val label: String) { SAME("Same as me"), HINDI("Hindi"), ENGLISH("English") }
 
 /** How the assistant screen looks while it is active (Settings > Look). */
-enum class GlowStyle(val label: String) { BOTTOM_GLOW("Bottom glow"), EDGE_GLOW("Edge glow"), ORB("Orb") }
+enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDGE_GLOW("Edge glow"), ORB("Orb") }
 
 enum class VisualTheme(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 

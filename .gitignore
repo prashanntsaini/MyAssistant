@@ -3,3 +3,6 @@ build/
 local.properties
 *.apk
 .idea/
+desktop/build/
+desktop/.gradle/
+desktop/dist/

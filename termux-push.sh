@@ -22,5 +22,5 @@ git push -u origin main
 if [ -n "$TAG" ]; then
   git tag -f "$TAG"
   git push -f origin "$TAG"
-  echo "Release build shuru: https://github.com/$USER/$REPO/actions"
+  echo "Release build (APK + Windows zip) shuru: https://github.com/$USER/$REPO/actions"
 fi

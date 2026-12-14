@@ -80,7 +80,9 @@ data class Entry(
     val reply: String,
     val actions: List<String>,
     /** When the reply arrived. The newest reply is typed out on screen only for a moment after this. */
-    val at: Long = System.currentTimeMillis()
+    val at: Long = System.currentTimeMillis(),
+    /** The file that went with this message. */
+    val file: Attachment? = null
 )
 
 data class HomeState(
@@ -89,10 +91,12 @@ data class HomeState(
     val question: String? = null,
     val entries: List<Entry> = emptyList(),
     /** Set when the cloned voice could not be used and the phone's voice spoke instead. */
-    val voiceNote: String? = null
+    val voiceNote: String? = null,
+    /** The file being sent with the current message. */
+    val file: Attachment? = null
 )
 
-private const val MAX_FOLLOW_UPS = 2
+private const val MAX_FOLLOW_UPS = 10
 private val STOP_WORDS = Regex("(?i)(mevora )?(stop|bas|band karo|ruk jao|रुको|रुक जाओ|बंद करो|बस|स्टॉप)")
 private val WHILE_PLAYING = Regex("(?i)mevora|mivora|मेवोरा|मिवोरा|pause|stop|next|previous|band|volume|रोको|रुको|बंद|अगला|पिछला|आवाज़|पॉज़|स्टॉप")
 
@@ -131,6 +135,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     val attachment = MutableStateFlow<Attachment?>(null)
     val attachError = MutableStateFlow<String?>(null)
 
+    fun attachText(text: String) {
+        attachment.value = Attachment("shared text.txt", text.take(60_000), text.length > 60_000)
+        attachError.value = null
+    }
+
     fun attach(uri: Uri) {
         viewModelScope.launch {
             try {
@@ -142,7 +151,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /** The attached file once it has appeared in the chat. It stays in use for follow-up questions. */
+    val sentFile = MutableStateFlow<Attachment?>(null)
+
     fun removeAttachment() {
+        sentFile.value = null
         attachment.value = null
         attachError.value = null
     }
@@ -330,6 +343,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (playing && !WHILE_PLAYING.containsMatchIn(command)) continue
                         }
                     }
+                    val taught = speech.corrections.command(command)
+                    if (taught != null) {
+                        say(command, taught, actions)
+                        if (hands) continue
+                        break
+                    }
+                    if (typed == null) command = speech.corrections.apply(command)
                     command = Spelling.fixNames(command)
                     actions.clear()
                     Lang.detect(command, current.replyLanguage)
@@ -343,12 +363,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     visual.setStatusLine("Thinking…")
                     // A macro is matched on the exact phrase and then run by the AI with the usual confirmations.
                     val file = attachment.value
+                    if (file != null && file !== sentFile.value) {
+                        sentFile.value = file
+                        state.update { it.copy(file = file) }
+                    }
                     // With a file attached, phone actions are off: text inside a file must not be able to trigger them.
                     if (file != null) {
                         val all = tools.definitions()
                         tools.disabled = tools.disabled +
-                            (0 until all.length()).map { all.getJSONObject(it).getString("name") }.filter { it != "web_search" }
+                            (0 until all.length()).map { all.getJSONObject(it).getString("name") }.filter { it != "web_search" && it != "edit_image" }
                     }
+                    device.media.photo = file?.photo ?: device.media.photo.takeIf { file != null }
+                    agent.setImages(file?.images.orEmpty())
                     val macro = if (file != null || "macros" in current.disabledSkills) null
                     else withContext(Dispatchers.IO) { device.memory.macroFor(command) }
                     val reply = if (macro != null) {
@@ -416,7 +442,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 status = Status.IDLE,
                 partial = "",
-                entries = (listOf(Entry(Lang.roman(command), shown(reply), actions.toList())) + it.entries).take(30)
+                file = null,
+                entries = (listOf(Entry(Lang.roman(command), shown(reply), actions.toList(), file = it.file)) + it.entries).take(30)
             )
         }
     }
@@ -513,7 +540,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         job = null
         voice.stop()
         endTask()
-        state.update { it.copy(status = Status.IDLE, partial = "", question = null) }
+        state.update { it.copy(status = Status.IDLE, partial = "", question = null, file = null) }
         visual.flashError()
     }
 

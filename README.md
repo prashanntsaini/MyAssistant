@@ -1,3 +1,43 @@
+# Mevora 3.5 also runs on Windows
+New `desktop/` folder: a Windows (any Java desktop) version with the Today, Special, Mind and Life tabs and typed commands. See `desktop/README.md`. Double-click `desktop/run-windows.bat`, or `desktop/build-exe-windows.bat` for an .exe.
+
+# Mevora 3.5: two new tabs, 14 new features
+Tabs are now Chat, Today, Tools, Special, **Mind**, **Life**. All offline, all on the phone, all with voice commands (Skills > "Mind and Life helpers").
+**Mind:** 1 mood weather (best and hardest weekday), 2 worry box (seal a worry, later check if it came true, "X% never happened"), 3 gratitude jar (pull a random old memory), 4 breathing guide 4-7-8 (animated), 5 sleep debt, 6 energy map (finds your peak hour).
+**Life:** 7 safe to spend today (from budget and expenses), 8 cooling-off wishlist (wait N days, price shown as hours of your work, money saved by dropping), 9 keep-in-touch pulse (who is overdue), 10 subscription audit (unused 30+ days, yearly cost), 11 never-miss-twice habits (one miss is fine, two break the streak), 12 decide with numbers (weighted criteria), 13 wins list (to-do in reverse), 14 life in weeks (4160-box grid).
+Today tab also shows overdue people, worries ready to check and habits at risk.
+Voice examples: "aaj kitna kharch kar sakta hoon", "subscriptions check karo", "kisse baat karni hai", "Rahul se baat ho gayi", "mood 4", "7 ghante soya", "chinta kal ka interview", "meri aadatein".
+Not yet compiled (no Android SDK here). If Android Studio shows a red error, send me the exact text.
+
+# Mevora 3.4
+Bottom tabs (Chat, Today, Tools, Special). Special: price in work hours, time capsule, promise tracker, decision journal. Not yet compiled.
+
+# Mevora 3.3
+Share text/photo/PDF to Mevora from any app, "Mevora" in the text selection menu, quick settings mic tile, long-press app shortcuts. Shared content has phone actions off. Not yet compiled.
+
+# Mevora 3.2
+Home screen motion: staggered welcome, chat bubbles slide in, mic breathes and bounces, smooth mic/send/stop change. Off with Settings > Look > animation. Not yet compiled.
+
+# Mevora 3.1
+Better Hindi to Hinglish spelling (mein, nahi, kyun, awaaz, lamba, dost). Not yet compiled.
+
+# Mevora 3.0
+Mic fixes: teach wrong words ("sahi: galat = sahi" or "galat X sahi Y"), "sahi list", "sahi hatao X". Recognizer now offers 5 guesses. Not yet compiled.
+
+# Mevora 2.9
+Games and fun: number guess, stone paper scissors, maths quiz, paheli, truth or dare, tambola, team maker, scoreboard, motivation, tongue twister. Not yet compiled.
+
+# Mevora 2.8
+Today summary, search saved data, backup of helper data, emergency SMS, feature help. "SOS bhejo" sends the SMS; "SOS chalao" flashes the torch. Not yet compiled.
+
+# Mevora 2.7: more helpers
+Discount, FD interest, marks percentage, milk diary, timetable, flashcards, thing finder, last done, warranty, torch SOS (and delete for saved entries).
+Switch: Skills > "Study, home and SOS helpers". Not yet compiled.
+
+# Mevora 2.6: 14 new offline helpers
+Calculator, unit converter, GST, SIP, trip fuel cost, age, number in words, world clock, password, parking spot, monthly bills, savings goals, attendance, focus timer.
+Switch: Skills > "Calculator, money, study and daily helpers". Not yet compiled; data is not part of the backup command.
+
 # My Assistant — Server mode (all keys on Render, none on the phone)
 **New:** Settings > Server (keys): switch on, enter your Render URL and APP_TOKEN. Then Gemini (25+ keys), Groq, OpenRouter, Claude and ElevenLabs all go through your server and the phone holds no key.
 When one key hits its limit the server uses the next key and repeats the same request, so the conversation continues without loss. See `proxy/README.md`.

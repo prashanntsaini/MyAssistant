@@ -4,4 +4,6 @@
     <string name="accessibility_description">Lets your assistant read the screen and tap, type and scroll in apps you allow, when you give a command. It also lets a volume-down long press stop a task.</string>
     <string name="widget_description">Tap and speak a command to your assistant.</string>
     <string name="widget_default_label">Speak</string>
+    <string name="shortcut_speak">Speak</string>
+    <string name="shortcut_today">Today</string>
 </resources>

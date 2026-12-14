@@ -106,10 +106,45 @@ class Tools(
         .put(tool("scroll", "Scroll a scrollable node.",
             Param("node", "integer", "Node number i"), Param("forward", "boolean", "true for further down the list")))
         .put(tool("swipe", "Swipe in the middle of the screen.", Param("direction", "string", "up, down, left or right")))
+        .put(tool("scroll_screen", "Scroll the whole screen smoothly. direction: up or down.",
+            Param("direction", "string", "up or down"), Param("times", "integer", "How many times, 1 to 10")))
+        .put(tool("play_screen_video", "Play the video that is visible on the screen. Use this before anything else when asked to play a video."))
         .put(tool("back", "Press the Android back button."))
         .put(tool("home", "Go to the home screen."))
         .put(tool("wait_for_text", "Wait until some text is visible.",
             Param("text", "string", "Text to wait for"), Param("seconds", "integer", "At most 20")))
+        .put(tool("add_list_item", "Add one item to a list. Use list 'todo' or 'shopping' unless the owner names another.",
+            Param("list", "string", "List name"), Param("item", "string", "Item")))
+        .put(tool("show_list", "Read a list.", Param("list", "string", "List name, for example todo or shopping")))
+        .put(tool("remove_list_item", "Remove a finished or bought item from a list.",
+            Param("list", "string", "List name"), Param("item", "string", "Exact item text")))
+        .put(tool("add_expense", "Record money the owner spent, in rupees.",
+            Param("amount", "number", "Rupees"), Param("what", "string", "What it was for")))
+        .put(tool("expense_summary", "Total and recent expenses.", Param("period", "string", "today, month or all")))
+        .put(tool("phone_status", "Battery level, charging state and free storage."))
+        .put(tool("water_log", "Count glasses of water drunk today. 0 only reads.", Param("glasses", "number", "glasses")))
+        .put(tool("habit_done", "Mark a habit done today and get the streak.", Param("habit", "string", "habit")))
+        .put(tool("diary_add", "Add a diary entry for today.", Param("text", "string", "text")))
+        .put(tool("diary_read", "Read recent diary entries."))
+        .put(tool("monthly_budget", "Set the monthly budget (amount 0 only checks what is left).", Param("amount", "number", "amount")))
+        .put(tool("split_bill", "Split a bill equally.", Param("total", "number", "total"), Param("people", "number", "people")))
+        .put(tool("emi_calculator", "Monthly loan instalment.", Param("loan", "number", "loan"), Param("yearly_rate", "number", "yearly_rate"), Param("months", "number", "months")))
+        .put(tool("days_until", "Days between today and a date.", Param("date", "string", "date")))
+        .put(tool("pick_one", "Choose randomly: coin toss, dice or what to eat. Options separated by commas.", Param("options", "string", "options")))
+        .put(tool("ring_phone", "Ring loudly so the owner can find the phone."))
+        .put(tool("copy_text", "Copy text to the clipboard.", Param("text", "string", "text")))
+        .put(tool("share_text", "Open the share sheet with some text.", Param("text", "string", "text")))
+        .put(tool("udhaar_add", "Record money lent or borrowed. Positive: the person owes the owner. Negative: the owner owes them, or they paid back.", Param("person", "string", "person"), Param("amount", "number", "amount")))
+        .put(tool("udhaar_list", "Who owes whom."))
+        .put(tool("save_date", "Save a yearly birthday or anniversary.", Param("name", "string", "name"), Param("date", "string", "date")))
+        .put(tool("upcoming_dates", "Next birthdays and anniversaries."))
+        .put(tool("undo_expense", "Remove the last recorded expense."))
+        .put(tool("clear_list", "Empty a whole list.", Param("list", "string", "list")))
+        .put(tool("stopwatch", "Stopwatch: action is start, check or stop.", Param("action", "string", "action")))
+        .put(tool("expense_report", "Spending by item this month, compared with last month."))
+        .put(tool("backup_data", "Share a copy of lists, expenses, udhaar, dates and diary, only when the owner asks."))
+        .put(tool("play_song", "Play a song or artist. app is spotify or youtube music.", Param("song", "string", "song"), Param("app", "string", "app")))
+        .put(tool("edit_image", "Edit the attached photo. operation: rotate, mirror, square, half_size, black_white, brighter, darker or convert. format: jpg or png.", Param("operation", "string", "operation"), Param("format", "string", "format")))
         .put(tool("remember", "Save a fact or preference the owner asked you to remember, for example a nickname, a favourite or a frequent contact.",
             Param("key", "string", "Short label, for example 'mom number' or 'favourite singer'"),
             Param("value", "string", "What to remember")))
@@ -156,6 +191,67 @@ class Tools(
         .put(tool("wait_until_installed", "After tapping Install, wait until the app shows up as installed.",
             Param("app_name", "string", "Same name as for play_store_install"),
             Param("seconds", "integer", "How long to wait, 5 to 120", required = false)))
+        .put(tool("calculate", "Exact arithmetic with + - * / ^ % and brackets.", Param("expression", "string", "expression")))
+        .put(tool("convert_unit", "Convert units: mm cm m km inch feet mile, g kg lb tola quintal, sqft sqm gaj acre hectare, ml litre gallon, c f.", Param("value", "number", "value"), Param("from", "string", "from"), Param("to", "string", "to")))
+        .put(tool("gst_calculate", "GST on an amount. included=true when the amount already has GST.", Param("amount", "number", "amount"), Param("rate", "number", "rate"), Param("included", "boolean", "included", required = false)))
+        .put(tool("sip_calculate", "Estimate a monthly SIP.", Param("monthly", "number", "monthly"), Param("yearly_rate", "number", "yearly_rate"), Param("years", "number", "years")))
+        .put(tool("trip_cost", "Fuel cost of a trip.", Param("km", "number", "km"), Param("mileage", "number", "mileage"), Param("fuel_price", "number", "fuel_price"), Param("people", "integer", "people", required = false)))
+        .put(tool("age_calculate", "Exact age from a birth date.", Param("birth_date", "string", "birth_date")))
+        .put(tool("number_words", "A whole number in words, Indian lakh and crore.", Param("number", "integer", "number")))
+        .put(tool("world_time", "Current time in a city or country (English name).", Param("place", "string", "place")))
+        .put(tool("make_password", "Make a strong password and copy it to the clipboard.", Param("length", "integer", "length", required = false)))
+        .put(tool("save_parking", "Remember where the vehicle is parked.", Param("spot", "string", "spot")))
+        .put(tool("find_parking", "Where the vehicle is parked."))
+        .put(tool("add_bill", "Save a monthly bill.", Param("name", "string", "name"), Param("amount", "number", "amount"), Param("due_day", "integer", "due_day")))
+        .put(tool("list_bills", "Monthly bills and next due dates."))
+        .put(tool("bill_paid", "Mark a bill paid for this month.", Param("name", "string", "name")))
+        .put(tool("remove_bill", "Delete a monthly bill. The app asks to confirm.", Param("name", "string", "name")))
+        .put(tool("savings_goal", "Savings goals. target sets a goal, add puts money in it, no name lists all.", Param("name", "string", "name", required = false), Param("target", "number", "target", required = false), Param("add", "number", "add", required = false)))
+        .put(tool("attendance", "Class attendance. status present or absent marks one class; leave empty for the report.", Param("subject", "string", "subject", required = false), Param("status", "string", "status", required = false)))
+        .put(tool("focus_session", "Study or focus timer. action: start, stop or today.", Param("action", "string", "action")))
+        .put(tool("discount_calculate", "Price after a discount.", Param("price", "number", "price"), Param("percent", "number", "percent")))
+        .put(tool("fd_interest", "Estimate FD or compound interest.", Param("amount", "number", "amount"), Param("yearly_rate", "number", "yearly_rate"), Param("years", "number", "years")))
+        .put(tool("marks_percentage", "Percentage from marks. marks is comma separated, maximum is full marks per subject.", Param("marks", "string", "marks"), Param("maximum", "number", "maximum")))
+        .put(tool("milk_diary", "Milk diary. litres adds to today, rate is rupees per litre; neither reads this month.", Param("litres", "number", "litres", required = false), Param("rate", "number", "rate", required = false)))
+        .put(tool("timetable", "Class timetable. day is an English weekday, today or tomorrow. subject adds a class (may include time); without it reads.", Param("day", "string", "day", required = false), Param("subject", "string", "subject", required = false)))
+        .put(tool("flashcard", "Study cards. question and answer saves; question alone gives its answer; neither asks a random question.", Param("question", "string", "question", required = false), Param("answer", "string", "answer", required = false)))
+        .put(tool("thing_place", "Where a thing is kept. place saves it; without place it finds it.", Param("name", "string", "name"), Param("place", "string", "place", required = false)))
+        .put(tool("last_done", "When a task was last done. done=true logs today.", Param("task", "string", "task"), Param("done", "boolean", "done", required = false)))
+        .put(tool("warranty", "Warranty expiry dates. item and expiry saves; empty lists all.", Param("item", "string", "item", required = false), Param("expiry", "string", "expiry", required = false)))
+        .put(tool("torch_sos", "Flash SOS with the torch."))
+        .put(tool("delete_saved", "Delete a saved entry. kind: timetable (name is the day), card, thing, warranty or milk (name is yyyy-MM-dd). The app asks to confirm.", Param("kind", "string", "kind"), Param("name", "string", "name")))
+        .put(tool("today_summary", "Summary of today: reminders, classes, bills, important dates, warranties and focus time."))
+        .put(tool("find_saved", "Search everything saved by the helpers (parking, bills, goals, things, cards and more).", Param("query", "string", "query")))
+        .put(tool("backup_helpers", "Share a copy of the helpers' saved data, only when the owner asks."))
+        .put(tool("set_emergency_contact", "Save the emergency contact. The app asks to confirm.", Param("name", "string", "name"), Param("number", "string", "number")))
+        .put(tool("emergency_message", "Send an emergency SMS to the saved emergency contact. The app asks to confirm."))
+        .put(tool("feature_help", "Tell the owner what the helpers can do."))
+        .put(tool("guess_game", "Number guessing game. guess 0 starts.", Param("guess", "integer", "guess", required = false)))
+        .put(tool("rock_paper", "Stone paper scissors.", Param("choice", "string", "choice", required = false)))
+        .put(tool("maths_quiz", "Quick multiplication quiz. Empty answer asks a question.", Param("answer", "string", "answer", required = false)))
+        .put(tool("riddle", "Hindi riddle. reveal=true gives the last answer.", Param("reveal", "boolean", "reveal", required = false)))
+        .put(tool("truth_or_dare", "Family friendly truth or dare. type is truth or dare.", Param("type", "string", "type", required = false)))
+        .put(tool("tambola", "Call the next tambola number, or reset.", Param("reset", "boolean", "reset", required = false)))
+        .put(tool("make_teams", "Split names into random teams.", Param("names", "string", "names", required = false), Param("count", "integer", "count", required = false)))
+        .put(tool("scoreboard", "Game scores. player and points add; reset clears; empty reads.", Param("player", "string", "player", required = false), Param("points", "integer", "points", required = false), Param("reset", "boolean", "reset", required = false)))
+        .put(tool("motivation", "A short motivating line."))
+        .put(tool("tongue_twister", "A Hindi tongue twister."))
+        .put(tool("life_mood", "Log today's mood 1 (stormy) to 5 (rainbow). 0 only reads the weekly mood report.", Param("score", "integer", "score")))
+        .put(tool("life_energy", "Log current energy 1 to 5. 0 reads the person's peak hour.", Param("level", "integer", "level")))
+        .put(tool("life_worry", "Worry box. action add seals a worry to be checked later; check lists worries ready to review and how many never happened.",
+            Param("action", "string", "add or check"), Param("text", "string", "the worry", required = false), Param("days", "integer", "days until the check, default 3", required = false)))
+        .put(tool("life_gratitude", "Gratitude jar. text adds one thing; without text pulls a random old memory.", Param("text", "string", "text", required = false)))
+        .put(tool("life_sleep", "Log hours slept last night and get the weekly sleep debt. 0 only reads.", Param("hours", "number", "hours")))
+        .put(tool("life_wish", "Cooling-off wishlist for things the owner wants to buy. item and price start a wait; empty lists the wishlist.",
+            Param("item", "string", "item", required = false), Param("price", "number", "price", required = false), Param("days", "integer", "days to wait, default 7", required = false)))
+        .put(tool("life_person", "Keep-in-touch reminders. name and every_days adds a person; touched=true logs that they talked; empty lists who is overdue.",
+            Param("name", "string", "name", required = false), Param("every_days", "integer", "talk every N days", required = false), Param("touched", "boolean", "touched", required = false)))
+        .put(tool("life_subscription", "Subscription audit. name and monthly adds one; used=true logs use today; empty gives the audit and unused ones.",
+            Param("name", "string", "name", required = false), Param("monthly", "number", "monthly cost", required = false), Param("used", "boolean", "used today", required = false)))
+        .put(tool("life_win", "Wins list, a to-do list in reverse. text saves a finished thing; empty reads this week.", Param("text", "string", "text", required = false)))
+        .put(tool("life_habit", "Never-miss-twice habits. name adds one; done=true marks it done today; empty lists streaks.",
+            Param("name", "string", "name", required = false), Param("done", "boolean", "done", required = false)))
+        .put(tool("life_safe_spend", "How much the owner can still spend today, from the monthly budget and expenses."))
 
     /** Told the tool's name just before it runs, so the screen can show what is happening. */
     var onToolStart: ((String) -> Unit)? = null
@@ -181,6 +277,8 @@ class Tools(
             "press_enter" -> ui.pressEnter(node(input))
             "scroll" -> ui.scroll(node(input), input.optBoolean("forward", true))
             "swipe" -> withArg(input, "direction") { ui.swipe(it.lowercase()) }
+            "scroll_screen" -> ui.smoothScroll(input.optString("direction", "down"), input.optInt("times", 1))
+            "play_screen_video" -> ui.playOnScreen().let { if (it.ok) it else device.toggles.media("play") }
             "back" -> ui.global(AccessibilityService.GLOBAL_ACTION_BACK, "Went back.")
             "home" -> ui.global(AccessibilityService.GLOBAL_ACTION_HOME, "Went home.")
             "wait_for_text" -> withArg(input, "text") { ui.waitForText(it, input.optInt("seconds", 8)) }
@@ -195,6 +293,35 @@ class Tools(
             "answer_call" -> calls.answer()
             "speaker_on" -> calls.speakerOn()
             "remember" -> withArg(input, "key") { key -> withArg(input, "value") { remember(key, it) } }
+            "add_list_item" -> withArg(input, "list") { l -> withArg(input, "item") { device.daily.addItem(l, it) } }
+            "show_list" -> withArg(input, "list") { device.daily.showList(it) }
+            "remove_list_item" -> withArg(input, "list") { l -> withArg(input, "item") { device.daily.removeItem(l, it) } }
+            "add_expense" -> withArg(input, "what") { device.daily.addExpense(input.optDouble("amount"), it) }
+            "expense_summary" -> device.daily.expenses(input.optString("period"))
+            "phone_status" -> device.daily.phoneStatus()
+            "water_log" -> device.daily.water(input.optInt("glasses"))
+            "habit_done" -> device.daily.habit(input.optString("habit"))
+            "diary_add" -> device.daily.diaryAdd(input.optString("text"))
+            "diary_read" -> device.daily.diaryRead()
+            "monthly_budget" -> device.daily.budget(input.optDouble("amount", 0.0))
+            "split_bill" -> device.daily.splitBill(input.optDouble("total"), input.optInt("people"))
+            "emi_calculator" -> device.daily.emi(input.optDouble("loan"), input.optDouble("yearly_rate"), input.optInt("months"))
+            "days_until" -> device.daily.daysUntil(input.optString("date"))
+            "pick_one" -> device.daily.pick(input.optString("options"))
+            "ring_phone" -> device.daily.ringPhone()
+            "copy_text" -> device.daily.copy(input.optString("text"))
+            "share_text" -> device.daily.share(input.optString("text"))
+            "udhaar_add" -> device.daily.udhaar(input.optString("person"), input.optDouble("amount"))
+            "udhaar_list" -> device.daily.udhaarList()
+            "save_date" -> device.daily.saveDate(input.optString("name"), input.optString("date"))
+            "upcoming_dates" -> device.daily.upcomingDates()
+            "undo_expense" -> device.daily.undoExpense()
+            "clear_list" -> device.daily.clearList(input.optString("list"))
+            "stopwatch" -> device.daily.stopwatch(input.optString("action"))
+            "expense_report" -> device.daily.report()
+            "backup_data" -> device.daily.backup()
+            "play_song" -> device.media.play(input.optString("song"), input.optString("app"))
+            "edit_image" -> device.media.edit(input.optString("operation"), input.optString("format"))
             "recall" -> recall(input.optString("query"))
             "forget" -> withArg(input, "key") { forget(it) }
             "save_macro" -> withArg(input, "trigger") { trigger -> withArg(input, "steps") { saveMacro(trigger, it) } }
@@ -214,11 +341,115 @@ class Tools(
             "media_control" -> withArg(input, "action") { device.toggles.media(it) }
             "play_store_install" -> withArg(input, "app_name") { playStoreInstall(it) }
             "wait_until_installed" -> withArg(input, "app_name") { waitUntilInstalled(it, input.optInt("seconds", 60)) }
+            "calculate" -> smart.calculate(input.optString("expression"))
+            "convert_unit" -> smart.convert(input.optDouble("value"), input.optString("from"), input.optString("to"))
+            "gst_calculate" -> smart.gst(input.optDouble("amount"), input.optDouble("rate"), input.optBoolean("included"))
+            "sip_calculate" -> smart.sip(input.optDouble("monthly"), input.optDouble("yearly_rate"), input.optDouble("years"))
+            "trip_cost" -> smart.tripCost(input.optDouble("km"), input.optDouble("mileage"), input.optDouble("fuel_price"), input.optInt("people", 1))
+            "age_calculate" -> smart.age(input.optString("birth_date"))
+            "number_words" -> smart.words(input.optLong("number", -1))
+            "world_time" -> smart.worldTime(input.optString("place"))
+            "make_password" -> smart.password(input.optInt("length"))
+            "save_parking" -> withArg(input, "spot") { smart.park(it) }
+            "find_parking" -> smart.parked()
+            "add_bill" -> smart.addBill(input.optString("name"), input.optDouble("amount"), input.optInt("due_day"))
+            "list_bills" -> smart.bills()
+            "bill_paid" -> smart.billPaid(input.optString("name"))
+            "remove_bill" -> removeBill(input.optString("name"))
+            "savings_goal" -> smart.goal(input.optString("name"), input.optDouble("target"), input.optDouble("add"))
+            "attendance" -> smart.attendance(input.optString("subject"), input.optString("status"))
+            "focus_session" -> smart.focus(input.optString("action"))
+            "discount_calculate" -> more.discount(input.optDouble("price"), input.optDouble("percent"))
+            "fd_interest" -> more.interest(input.optDouble("amount"), input.optDouble("yearly_rate"), input.optDouble("years"))
+            "marks_percentage" -> more.percentage(input.optString("marks"), input.optDouble("maximum"))
+            "milk_diary" -> more.milk(input.optDouble("litres"), input.optDouble("rate"))
+            "timetable" -> more.timetable(input.optString("day"), input.optString("subject"))
+            "flashcard" -> more.flashcard(input.optString("question"), input.optString("answer"))
+            "thing_place" -> more.thing(input.optString("name"), input.optString("place"))
+            "last_done" -> more.lastDone(input.optString("task"), input.optBoolean("done"))
+            "warranty" -> more.warranty(input.optString("item"), input.optString("expiry"))
+            "torch_sos" -> more.sos()
+            "delete_saved" -> deleteSaved(input.optString("kind"), input.optString("name"))
+            "today_summary" -> todaySummary()
+            "find_saved" -> more.search(input.optString("query"))
+            "backup_helpers" -> device.daily.share(more.backupText())
+            "set_emergency_contact" -> setEmergency(input.optString("name"), input.optString("number"))
+            "emergency_message" -> emergencyMessage()
+            "feature_help" -> featureHelp()
+            "guess_game" -> games.guess(input.optInt("guess"))
+            "rock_paper" -> games.rockPaper(input.optString("choice"))
+            "maths_quiz" -> games.maths(input.optString("answer"))
+            "riddle" -> games.riddle(input.optBoolean("reveal"))
+            "truth_or_dare" -> games.truthOrDare(input.optString("type"))
+            "tambola" -> games.tambola(input.optBoolean("reset"))
+            "make_teams" -> games.teams(input.optString("names"), input.optInt("count"))
+            "scoreboard" -> games.score(input.optString("player"), input.optInt("points"), input.optBoolean("reset"))
+            "motivation" -> games.motivation()
+            "tongue_twister" -> games.twister()
+            "life_mood" -> life.mood(input.optInt("score"))
+            "life_energy" -> life.energy(input.optInt("level"))
+            "life_worry" -> life.worry(input.optString("action"), input.optString("text"), input.optInt("days"))
+            "life_gratitude" -> life.gratitude(input.optString("text"))
+            "life_sleep" -> life.sleep(input.optDouble("hours", 0.0))
+            "life_wish" -> if (input.optString("item").isBlank()) ActionResult(true, life.wishList()) else life.wishAdd(input.optString("item"), input.optDouble("price"), input.optInt("days"))
+            "life_person" -> life.person(input.optString("name"), input.optInt("every_days"), input.optBoolean("touched"))
+            "life_subscription" -> life.subscription(input.optString("name"), input.optDouble("monthly", 0.0), input.optBoolean("used"))
+            "life_win" -> life.win(input.optString("text"))
+            "life_habit" -> life.habit(input.optString("name"), input.optBoolean("done"))
+            "life_safe_spend" -> life.safeToSpend()
             else -> ActionResult(false, "Unknown tool: $name")
         }
     } catch (e: SecurityException) {
         ActionResult(false, "Permission missing: ${e.message}")
     }
+
+    private val smart get() = device.smart
+
+    private suspend fun removeBill(name: String): ActionResult {
+        if (!confirmer.confirm("$name बिल हटाऊँ?", "Delete the $name bill?")) return declined()
+        return smart.removeBill(name)
+    }
+
+    private val more get() = device.more
+    private val games get() = device.games
+    private val life get() = device.life
+    fun lastCard() = more.lastCard()
+    fun hasHabit(name: String) = life.list("habit2").any { it.getString("name").equals(name.trim(), ignoreCase = true) }
+
+    private suspend fun deleteSaved(kind: String, name: String): ActionResult {
+        if (!confirmer.confirm("$name हटाऊँ?", "Delete $name?")) return declined()
+        return more.delete(kind, name)
+    }
+
+    /** Each part respects its own switch on the Skills screen. */
+    private suspend fun todaySummary(): ActionResult {
+        val parts = mutableListOf<String>()
+        if ("list_reminders" !in disabled) parts.add(listReminders().message)
+        if ("timetable" !in disabled) parts.add(more.timetable("today", "").message)
+        if ("list_bills" !in disabled) parts.add(smart.bills().message)
+        if ("upcoming_dates" !in disabled) parts.add(device.daily.upcomingDates().message)
+        if ("warranty" !in disabled) parts.add(more.warranty("", "").message)
+        if ("focus_session" !in disabled) parts.add(smart.focus("today").message)
+        return ActionResult(true, parts.joinToString("\n"))
+    }
+
+    private suspend fun setEmergency(name: String, raw: String): ActionResult {
+        val number = cleanNumber(raw) ?: return ActionResult(false, "'$raw' is not a phone number.")
+        if (!confirmer.confirm("$name को emergency contact बनाऊँ? $number", "Save $name, $number, as emergency contact?")) return declined()
+        more.setEmergency(name, number)
+        return ActionResult(true, "Emergency contact saved: $name.")
+    }
+
+    private suspend fun emergencyMessage(): ActionResult {
+        if ("send_sms" in disabled) return ActionResult(false, "SMS is switched off in the Skills screen.")
+        val number = more.emergencyNumber() ?: return ActionResult(false,
+            com.myassistant.data.Lang.pick("पहले emergency contact सेव करो।", "Save an emergency contact first."))
+        return sendSms(number, "Emergency! Mujhe madad chahiye. Please turant call karo.")
+    }
+
+    private fun featureHelp() = ActionResult(true, com.myassistant.data.Lang.pick(
+        "मैं हिसाब, unit बदलना, GST, बिल, बचत, attendance, timetable, flashcards, पार्किंग, सामान की जगह, warranty, SOS और आज का हाल बता सकता हूँ।",
+        "I can do maths, unit conversion, GST, bills, savings, attendance, timetable, flashcards, parking, finding things, warranties, SOS, a summary of today, and life helpers: mood, worry box, gratitude jar, sleep debt, energy, cooling-off wishlist, keep-in-touch, subscriptions, wins, habits and safe-to-spend."))
 
     private fun node(input: JSONObject) = input.optInt("node", -1)
 

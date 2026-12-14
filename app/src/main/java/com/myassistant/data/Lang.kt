@@ -20,9 +20,15 @@ object Lang {
         .split(" ").associate { it[0] to it.substring(2) }
     private val word = Regex("[\u0900-\u0963\u0971-\u097F]+")
 
+    /** Words people write their own way, which letter by letter rules get wrong. */
+    private val common = "में:mein मैं:main हूँ:hoon है:hai हैं:hain नहीं:nahi नही:nahi हाँ:haan यह:yeh ये:ye वह:woh वो:woh क्यों:kyun क्यूँ:kyun कुछ:kuch और:aur बहुत:bahut लिए:liye लिये:liye चाहिए:chahiye चाहिये:chahiye हुआ:hua हुई:hui हुए:hue गया:gaya गई:gayi गयी:gayi गए:gaye आवाज़:awaaz आवाज:awaaz अच्छा:accha अच्छी:acchi अच्छे:acche ज़्यादा:zyada ज्यादा:zyada वाला:wala वाली:wali वाले:wale वापस:wapas पहले:pehle रहना:rehna कहना:kehna कह:keh रह:reh पहला:pehla यहाँ:yahan वहाँ:wahan कहाँ:kahan यहां:yahan वहां:wahan कहां:kahan क्योंकि:kyunki आज:aaj आप:aap आपका:aapka आपकी:aapki आपके:aapke आपको:aapko आया:aaya आयी:aayi आई:aayi आए:aaye आओ:aao जाओ:jao जाना:jana जा:ja रहा:raha रही:rahi रहे:rahe बात:baat काम:kaam नाम:naam याद:yaad साथ:saath बाद:baad रात:raat सात:saat आठ:aath पाँच:paanch दिखाओ:dikhao बताओ:batao सुनाओ:sunao लगाओ:lagao बनाओ:banao चलाओ:chalao जाएंगे:jayenge जाएगा:jayega आएगा:aayega रुपये:rupaye रुपए:rupaye फ़ोन:phone वक़्त:waqt ज्ञान:gyaan विज्ञान:vigyan दोनों:dono लोगों:logon भाई:bhai कोई:koi हुं:hoon करूँ:karun करूं:karun जाऊँ:jaun जाऊं:jaun आऊँगा:aaunga पीजिए:pijiye दवाई:dawai दवा:dawa मोबाइल:mobile"
+        .split(" ").associate { nfd(it.substringBefore(':')) to it.substringAfter(':') }
+
+    private fun nfd(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+
     private class Part(var head: String, var vowel: String, var inherent: Boolean, var tail: String = "")
 
-    fun roman(text: String): String = word.replace(text) { Spelling.of(it.value) ?: convert(it.value) }.replace('।', '.')
+    fun roman(text: String): String = word.replace(nfd(text)) { Spelling.of(it.value) ?: common[it.value] ?: convert(it.value) }.replace('।', '.')
         .map { if (it in '०'..'९') '0' + (it - '०') else it }.joinToString("")
 
     private fun convert(w: String): String {
@@ -31,8 +37,14 @@ object Lang {
             val last = parts.lastOrNull()
             val consonant = consonants[c]
             when {
-                consonant != null -> parts.add(Part(consonant, "a", true))
-                c in vowels -> parts.add(Part("", vowels.getValue(c), false))
+                consonant != null -> {
+                    if (last?.tail == "n" && c in "पफबभम") last.tail = "m"
+                    parts.add(Part(consonant, "a", true))
+                }
+                c in vowels -> {
+                    val sound = if (c == 'ए' && (last?.vowel == "i" || last?.vowel == "ee")) "ye" else vowels.getValue(c)
+                    parts.add(Part("", sound, false))
+                }
                 c in matras -> last?.let { it.vowel = matras.getValue(c); it.inherent = false }
                 c == '्' -> last?.let { it.vowel = ""; it.inherent = false }
                 c == '़' -> last?.let { if (it.head == "ph") it.head = "f" else if (it.head == "j") it.head = "z" }
@@ -44,14 +56,16 @@ object Lang {
         for (i in parts.indices.reversed()) {
             val p = parts[i]
             if (!p.inherent || p.tail.isNotEmpty() || i == 0) continue
-            val atEnd = i == parts.lastIndex && parts[i - 1].vowel.isNotEmpty()
+            // A last "a" stays after a joined letter only where it is spoken (mitra, satya).
+            val atEnd = i == parts.lastIndex && (parts[i - 1].vowel.isNotEmpty() || p.head !in setOf("r", "y", "v"))
             val middle = i < parts.lastIndex && parts[i - 1].vowel.isNotEmpty() &&
                 parts[i + 1].head.isNotEmpty() && parts[i + 1].vowel.isNotEmpty()
             if (atEnd || middle) p.vowel = ""
         }
         // Casual spelling: a long vowel at the end is written short (kya, theek, pani).
         parts.lastOrNull()?.let {
-            if (it.tail.isEmpty() && it.head.isNotEmpty()) it.vowel = when (it.vowel) { "aa" -> "a"; "ee" -> "i"; "oo" -> "u"; else -> it.vowel }
+            if (it.tail.isEmpty()) it.vowel = when (it.vowel) { "aa" -> "a"; "ee" -> "i"; "oo" -> "u"; else -> it.vowel }
+            else if (it.tail == "n" && it.vowel == "e") it.vowel = "ei"
         }
         return parts.joinToString("") { it.head + it.vowel + it.tail }
     }

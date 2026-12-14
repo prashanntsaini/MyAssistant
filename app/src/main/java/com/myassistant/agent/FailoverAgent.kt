@@ -17,7 +17,11 @@ class FailoverAgent(
 ) {
     private val coolUntil = mutableMapOf<Provider, Long>()
 
-    private val harmless = setOf("search_contact", "read_screen", "wait_for_text", "remember", "recall", "web_search", "weather")
+    private val harmless = setOf("search_contact", "read_screen", "wait_for_text", "remember", "recall", "web_search", "weather", "show_list", "expense_summary", "phone_status", "expense_report", "udhaar_list", "upcoming_dates", "diary_read", "split_bill", "emi_calculator", "days_until", "pick_one")
+
+    fun setImages(images: List<String>) {
+        openAi.images = images
+    }
 
     /** Providers that are switched on and have a key, in order. */
     fun usable(settings: Settings): List<Provider> =
@@ -30,7 +34,10 @@ class FailoverAgent(
         val all = usable(settings)
         if (all.isEmpty()) return "Add your token in Settings > Server."
         val now = System.currentTimeMillis()
-        val candidates = all.filter { (coolUntil[it] ?: 0L) <= now }.ifEmpty { all }
+        // Only the Gemini based models can look at pictures.
+        val able = if (openAi.images.isEmpty()) all else all.filter { it == Provider.GEMINI || it == Provider.ULTRA }
+        if (able.isEmpty()) return "Turn on Mevora Flash or Ultra to read photos and PDFs."
+        val candidates = able.filter { (coolUntil[it] ?: 0L) <= now }.ifEmpty { able }
 
         var changedSomething = false
         val track: (String) -> Unit = {

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="speak"
+        android:icon="@drawable/ic_mic"
+        android:shortcutShortLabel="@string/shortcut_speak">
+        <intent
+            android:action="android.intent.action.ASSIST"
+            android:targetPackage="com.myassistant"
+            android:targetClass="com.myassistant.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="today"
+        android:icon="@drawable/ic_mic"
+        android:shortcutShortLabel="@string/shortcut_today">
+        <intent
+            android:action="com.myassistant.TODAY"
+            android:targetPackage="com.myassistant"
+            android:targetClass="com.myassistant.MainActivity" />
+    </shortcut>
+</shortcuts>

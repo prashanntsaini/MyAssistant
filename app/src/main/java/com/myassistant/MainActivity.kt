@@ -1,6 +1,7 @@
 package com.myassistant
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,10 +43,34 @@ class MainActivity : ComponentActivity() {
         assistant.ensureWake()
     }
 
+    /** Shared content becomes an attachment, so text inside it cannot trigger calls or messages. */
+    @Suppress("DEPRECATION")
+    private fun receive(incoming: Intent) {
+        val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        // Only content links: a file link could point at this app's own private files.
+        if (uri != null) {
+            if (uri.scheme == "content") assistant.attach(uri)
+        } else {
+            incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                ?.takeIf { it.isNotBlank() }?.let { assistant.attachText(it) }
+        }
+    }
+
     /** The wake word, the widget and the notification button all arrive here as ACTION_LISTEN. */
     private fun handle(incoming: Intent?) {
-        if (incoming?.action != WakeService.ACTION_LISTEN && incoming?.action != Intent.ACTION_ASSIST) return
-        incoming?.action = null
+        if (incoming == null) return
+        if (incoming.action == Intent.ACTION_SEND) {
+            receive(incoming)
+            incoming.action = null
+            return
+        }
+        if (incoming.action == "com.myassistant.TODAY") {
+            incoming.action = null
+            assistant.submit("aaj ka haal")
+            return
+        }
+        if (incoming.action != WakeService.ACTION_LISTEN && incoming.action != Intent.ACTION_ASSIST) return
+        incoming.action = null
         // A short pause lets the wake word engine release the microphone first.
         Handler(Looper.getMainLooper()).postDelayed({ assistant.listen() }, 350)
     }

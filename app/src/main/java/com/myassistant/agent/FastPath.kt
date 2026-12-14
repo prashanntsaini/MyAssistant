@@ -26,19 +26,146 @@ class FastPath(private val tools: Tools) {
     private val torch2 = Regex("^(?:flash ?light|torch|टॉर्च|फ्लैशलाइट)(?: ko)? (on|off|chalu|band|चालू|बंद)(?: karo| kar do| करो| कर दो)?$")
     private val media1 = Regex("^(pause|resume|next|previous)(?: (?:music|song|gaana|video))?(?: karo| kar do)?$")
     private val media2 = Regex("^(?:music|gaana|song) (pause|play|next|previous)(?: karo| kar do)?$")
+    private val playVideo = Regex("^(?:(?:ye |yeh |is |this )?video (?:play|chalao|chala do|play karo|play kar do|chalu karo)|play (?:the |this )?video|(?:ये |यह |इस )?वीडियो (?:प्ले करो|चलाओ|चला दो|चालू करो))$")
+    private val scroll = Regex("^(?:(?:(\\d+) (?:baar|times|बार) )?(?:(neeche|niche|down|upar|oopar|up|नीचे|ऊपर) )?(?:scroll|स्क्रॉल|स्क्रोल)(?: (down|up|neeche|niche|upar|नीचे|ऊपर))?(?: (?:karo|kar do|करो|कर दो))?)$")
+    private val upWords = setOf("up", "upar", "oopar", "ऊपर")
     private val onWords = setOf("on", "chalu", "चालू")
 
     private val yt1 = Regex("^youtube\\s+(?:pe|par|me|mein|पर|में)\\s+(.+?)\\s+(?:search karo|search kar do|dhundo|dhoondo|chalao|sunao|सर्च करो|ढूंढो|चलाओ)$")
     private val yt2 = Regex("^(.+?)\\s+youtube\\s+(?:pe|par|पर)\\s+(?:search karo|search kar do|dhundo|dhoondo|chalao|sunao)$")
     private val yt3 = Regex("^youtube\\s+(?:search|पर सर्च)\\s+(.+)$")
 
+    private val calc = Regex("^(?:(?:calculate|hisab karo)\\s+([0-9(].*)|([0-9(][0-9 .()+\\-*/^%x]*[+*/^x\\-][0-9 .()+\\-*/^%x]*[0-9)%])(?: kitna (?:hai|hota hai|hua))?)$")
+    private val parkSave = Regex("^(?:parking yaad rakho|save parking|i parked at)\\s+(.+)$")
+    private val parkFind = Regex("^(?:(?:meri )?(?:gaadi|bike|car) kahan (?:hai|khadi hai)|where did i park|where is my (?:car|bike))$")
+    private val password = Regex("^(?:(?:ek )?(?:strong )?password (?:banao|bana do)|(?:generate|make) (?:a )?(?:strong )?password)$")
+    private val worldClock = Regex("^(.+?) (?:me|mein) (?:kya time|kitne baje)(?: (?:hua|ho raha|hai|hue))?(?: hai| hain)?$")
+    private val focusCmd = Regex("^(?:focus|study|padhai) (start|stop|shuru|band)(?: karo| kar do)?$")
+    private val billList = Regex("^(?:mere )?bills? (?:batao|dikhao)$")
+
+    private val sosCmd = Regex("^(?:sos(?: (?:chalao|flash|on))?|torch sos)$")
+    private val thingSave = Regex("^(?:yaad rakho )?(?:meri |mera )?(.+?) maine (.+?) (?:me|mein|par|pe) (?:rakhi|rakha|rakhe) (?:hai|he)$")
+    private val thingFind = Regex("^(?:meri |mera |mere )?(.+?) kahan (?:rakhi|rakha|rakhe) (?:hai|he)$")
+    private val classes = Regex("^(aaj|kal) (?:ki|ka) (?:time ?table|classes)(?: batao| dikhao)?$")
+    private val quiz = Regex("^(?:(?:flash ?card )?sawal pucho|quiz me)$")
+    private val quizAnswer = Regex("^(?:(?:iska )?jawab batao|show answer)$")
+
+    private val today = Regex("^(?:aaj ka haal(?: batao| sunao)?|today summary)$")
+    private val help = Regex("^(?:tum kya (?:kya )?kar sakte ho|what can you do)$")
+    private val emergency = Regex("^(?:sos bhejo|emergency (?:message |sms )?(?:bhejo|send karo))$")
+
+    private val gameRules: List<Pair<Regex, (List<String>) -> Pair<String, JSONObject>>> = listOf(
+        Regex("^(?:number guess(?:ing)? game|number wala game)(?: khelo| shuru karo)?$") to { g: List<String> -> "guess_game" to JSONObject() },
+        Regex("^(?:mera )?guess (?:hai )?(\\d{1,3})$") to { g: List<String> -> "guess_game" to JSONObject().put("guess", g[1].toInt()) },
+        Regex("^(?:mera )?(stone|paper|scissors|patthar|kagaz|kainchi)$") to { g: List<String> -> "rock_paper" to JSONObject().put("choice", g[1]) },
+        Regex("^maths? (?:quiz|sawal)(?: pucho)?$") to { g: List<String> -> "maths_quiz" to JSONObject() },
+        Regex("^(?:mera )?jawab (\\d+)(?: hai)?$") to { g: List<String> -> "maths_quiz" to JSONObject().put("answer", g[1]) },
+        Regex("^(?:ek )?paheli (?:pucho|sunao|bujhao)$") to { g: List<String> -> "riddle" to JSONObject() },
+        Regex("^paheli ka jawab(?: batao)?$") to { g: List<String> -> "riddle" to JSONObject().put("reveal", true) },
+        Regex("^(truth|dare)$") to { g: List<String> -> "truth_or_dare" to JSONObject().put("type", g[1]) },
+        Regex("^(?:tambola (?:number|next)|next number)$") to { g: List<String> -> "tambola" to JSONObject() },
+        Regex("^(?:tambola reset|naya tambola)$") to { g: List<String> -> "tambola" to JSONObject().put("reset", true) },
+        Regex("^team banao (.+)$") to { g: List<String> -> "make_teams" to JSONObject().put("names", g[1]) },
+        Regex("^(.+?) ko (\\d{1,4}) (?:points?|runs?)(?: do| jodo)?$") to { g: List<String> -> "scoreboard" to JSONObject().put("player", g[1]).put("points", g[2].toInt()) },
+        Regex("^score (?:batao|dikhao)$") to { g: List<String> -> "scoreboard" to JSONObject() },
+        Regex("^score reset(?: karo)?$") to { g: List<String> -> "scoreboard" to JSONObject().put("reset", true) },
+        Regex("^(?:(?:mujhe )?motivate karo|motivation do)$") to { g: List<String> -> "motivation" to JSONObject() },
+        Regex("^tongue twister(?: sunao)?$") to { g: List<String> -> "tongue_twister" to JSONObject() }
+    )
+
+
+    private val lifeRules: List<Pair<Regex, (List<String>) -> Pair<String, JSONObject>>> = listOf(
+        Regex("^(?:aaj kitna kharch kar sakta hoon|safe to spend|aaj kitna kharcha kar sakta hoon)$") to { _: List<String> -> "life_safe_spend" to JSONObject() },
+        Regex("^(?:subscriptions? (?:check karo|batao|audit))$") to { _: List<String> -> "life_subscription" to JSONObject() },
+        Regex("^(?:kisse baat karni hai|who should i call)$") to { _: List<String> -> "life_person" to JSONObject() },
+        Regex("^(.+?) se baat (?:ho gayi|ho gai|kar li)$") to { g: List<String> -> "life_person" to JSONObject().put("name", g[1]).put("touched", true) },
+        Regex("^(?:meri aadatein|my habits)$") to { _: List<String> -> "life_habit" to JSONObject() },
+        Regex("^(?:aaj )?(.+?) (?:kar liya|kar li|done)$") to { g: List<String> -> "life_habit_done" to JSONObject().put("name", g[1]) },
+        Regex("^(?:meri jeet batao|my wins)$") to { _: List<String> -> "life_win" to JSONObject() },
+        Regex("^(?:aaj ki jeet|win|meri jeet) (.+)$") to { g: List<String> -> "life_win" to JSONObject().put("text", g[1]) },
+        Regex("^(?:gratitude jar se ek nikalo|gratitude jar)$") to { _: List<String> -> "life_gratitude" to JSONObject() },
+        Regex("^(?:gratitude|shukriya|aaj main shukrguzar hoon) (.+)$") to { g: List<String> -> "life_gratitude" to JSONObject().put("text", g[1]) },
+        Regex("^(?:mera mood kaisa raha|mood report)$") to { _: List<String> -> "life_mood" to JSONObject().put("score", 0) },
+        Regex("^(?:mera )?mood (\\d)$") to { g: List<String> -> "life_mood" to JSONObject().put("score", g[1].toInt()) },
+        Regex("^(?:neend ka hisaab|sleep debt)$") to { _: List<String> -> "life_sleep" to JSONObject().put("hours", 0) },
+        Regex("^(?:main )?(\\d{1,2}(?:\\.\\d)?) (?:ghante|hours?) soya(?: tha)?$") to { g: List<String> -> "life_sleep" to JSONObject().put("hours", g[1].toDouble()) },
+        Regex("^(?:meri )?energy (\\d)$") to { g: List<String> -> "life_energy" to JSONObject().put("level", g[1].toInt()) },
+        Regex("^(?:meri )?peak (?:time|hour) batao$") to { _: List<String> -> "life_energy" to JSONObject().put("level", 0) },
+        Regex("^(?:chinta|worry) (.+)$") to { g: List<String> -> "life_worry" to JSONObject().put("action", "add").put("text", g[1]) },
+        Regex("^(?:meri )?wishlist (?:batao|dikhao)$") to { _: List<String> -> "life_wish" to JSONObject() }
+    )
+
+    private suspend fun smart(text: String, onAction: (String) -> Unit): String? {
+        suspend fun run(tool: String, input: JSONObject = JSONObject()): String {
+            val result = tools.execute(tool, input)
+            onAction("$tool: ${if (result.ok) "done" else "failed"}")
+            return result.message
+        }
+        calc.matchEntire(text)?.let { m ->
+            return run("calculate", JSONObject().put("expression", m.groupValues[1].ifEmpty { m.groupValues[2] }))
+        }
+        parkSave.matchEntire(text)?.let { return run("save_parking", JSONObject().put("spot", it.groupValues[1])) }
+        if (parkFind.matches(text)) return run("find_parking")
+        if (password.matches(text)) return run("make_password")
+        worldClock.matchEntire(text)?.let { return run("world_time", JSONObject().put("place", it.groupValues[1])) }
+        focusCmd.matchEntire(text)?.let {
+            val action = if (it.groupValues[1] in setOf("start", "shuru")) "start" else "stop"
+            return run("focus_session", JSONObject().put("action", action))
+        }
+        if (billList.matches(text)) return run("list_bills")
+        for ((rule, make) in lifeRules) {
+            val match = rule.matchEntire(text) ?: continue
+            val (tool, input) = make(match.groupValues)
+            if (tool == "life_habit_done") {
+                // Only a habit the owner already tracks; anything else ("kaam kar liya") goes to the AI.
+                val name = input.optString("name")
+                if (tools.hasHabit(name)) return run("life_habit", JSONObject().put("name", name).put("done", true))
+                continue
+            }
+            return run(tool, input)
+        }
+        for ((rule, make) in gameRules) {
+            val match = rule.matchEntire(text) ?: continue
+            val (tool, input) = make(match.groupValues)
+            return run(tool, input)
+        }
+        if (today.matches(text)) return run("today_summary")
+        if (help.matches(text)) return run("feature_help")
+        if (emergency.matches(text)) return run("emergency_message")
+        if (sosCmd.matches(text)) return run("torch_sos")
+        thingSave.matchEntire(text)?.let { return run("thing_place", JSONObject().put("name", it.groupValues[1]).put("place", it.groupValues[2])) }
+        thingFind.matchEntire(text)?.let { return run("thing_place", JSONObject().put("name", it.groupValues[1])) }
+        classes.matchEntire(text)?.let { return run("timetable", JSONObject().put("day", if (it.groupValues[1] == "kal") "tomorrow" else "today")) }
+        if (quiz.matches(text)) return run("flashcard")
+        if (quizAnswer.matches(text)) {
+            val asked = tools.lastCard()
+            if (asked.isNotEmpty()) return run("flashcard", JSONObject().put("question", asked))
+        }
+        return null
+    }
+
     /** Returns the spoken reply when the rules handled the command, otherwise null. */
     suspend fun tryHandle(raw: String, onAction: (String) -> Unit): String? {
         val text = normalize(raw)
         if (text.isEmpty()) return null
+        smart(text, onAction)?.let { return it }
 
         if (callEnd.matches(text)) return report(tools.execute("end_call", JSONObject()), "end_call", onAction, com.myassistant.data.Lang.pick("कॉल काट दी।", "Call ended."))
         if (callAnswer.matches(text)) return report(tools.execute("answer_call", JSONObject()), "answer_call", onAction, com.myassistant.data.Lang.pick("कॉल उठा ली।", "Call answered."))
+
+        if (playVideo.matches(text)) {
+            val result = tools.execute("play_screen_video", JSONObject())
+            onAction("play_screen_video: ${if (result.ok) "done" else "failed"}")
+            return if (result.ok) com.myassistant.data.Lang.pick("वीडियो चला दिया।", "Playing the video.") else result.message
+        }
+        scroll.matchEntire(text)?.let { match ->
+            val (count, before, after) = match.destructured
+            val direction = if (before in upWords || after in upWords) "up" else "down"
+            val result = tools.execute("scroll_screen",
+                JSONObject().put("direction", direction).put("times", count.toIntOrNull() ?: 1))
+            onAction("scroll_screen: ${if (result.ok) "done" else "failed"}")
+            return if (result.ok) com.myassistant.data.Lang.pick("स्क्रॉल कर दिया।", "Scrolled.") else result.message
+        }
 
         (torch1.matchEntire(text) ?: torch2.matchEntire(text))?.groupValues?.get(1)?.let { word ->
             val value = if (word in onWords) "on" else "off"

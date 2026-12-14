@@ -19,6 +19,7 @@ open class SpeechException(message: String) : Exception(message)
 class RetryableSpeechException(message: String) : SpeechException(message)
 
 class SpeechInput(private val context: Context) {
+    val corrections = com.myassistant.data.Corrections(context)
 
     /**
      * Listens for one utterance. A recognizer that is still busy (the wake word engine just let go of the microphone)
@@ -47,7 +48,7 @@ class SpeechInput(private val context: Context) {
             suspendCancellableCoroutine { cont ->
                 recognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onResults(results: Bundle?) {
-                        val text = first(results)
+                        val text = best(results)
                         if (!cont.isActive) return
                         if (text.isNullOrBlank()) cont.resumeWithException(RetryableSpeechException("I didn't hear anything."))
                         else cont.resume(text)
@@ -81,6 +82,7 @@ class SpeechInput(private val context: Context) {
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                     // Wait through short pauses so a long command is not cut off (some phones ignore this).
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
@@ -88,7 +90,7 @@ class SpeechInput(private val context: Context) {
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
                     intent.putStringArrayListExtra(
                         RecognizerIntent.EXTRA_BIASING_STRINGS,
-                        ArrayList(com.myassistant.data.Spelling.brands.values.distinct())
+                        ArrayList(corrections.rightWords() + com.myassistant.data.Spelling.brands.values.distinct())
                     )
                 }
                 recognizer.startListening(intent)
@@ -100,6 +102,13 @@ class SpeechInput(private val context: Context) {
 
     private fun first(bundle: Bundle?): String? =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+
+    /** Of the recognizer's guesses, prefer one that already has a word the owner taught. */
+    private fun best(bundle: Bundle?): String? {
+        val guesses = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return null
+        val taught = corrections.rightWords()
+        return guesses.firstOrNull { guess -> taught.any { guess.contains(it, ignoreCase = true) } } ?: guesses.firstOrNull()
+    }
 
     private fun describe(error: Int): String = when (error) {
         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I didn't hear anything."

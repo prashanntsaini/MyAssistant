@@ -14,6 +14,9 @@ class OpenAiAgentLoop(
     private val history: ChatHistory,
     private val systemPrompt: (Settings) -> String
 ) {
+    /** Pictures that go with the current command. */
+    var images: List<String> = emptyList()
+
     suspend fun run(
         baseUrl: String,
         apiKey: String,
@@ -31,7 +34,16 @@ class OpenAiAgentLoop(
         }
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm z", Locale.ENGLISH).format(Date())
         val front = if (foregroundApp.isEmpty()) "" else "\n[Last app in front: $foregroundApp]"
-        messages.put(message("user", "[Current time: $now]$front${tools.contextLine()}\n$command"))
+        val asked = "[Current time: $now]$front${tools.contextLine()}\n$command"
+        if (images.isEmpty()) {
+            messages.put(message("user", asked))
+        } else {
+            val parts = JSONArray().put(JSONObject().put("type", "text").put("text", asked))
+            images.forEach { url ->
+                parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", url)))
+            }
+            messages.put(JSONObject().put("role", "user").put("content", parts))
+        }
 
         val toolDefs = openAiTools(tools.definitions())
         var steps = 0

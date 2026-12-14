@@ -43,15 +43,15 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private val choreographer = Choreographer.getInstance()
 
     // Vivid, fully saturated colours: they stay bright on top of both light and dark screens.
-    private val blue = Color.rgb(54, 128, 255)
-    private val red = Color.rgb(255, 64, 88)
-    private val yellow = Color.rgb(255, 204, 20)
-    private val green = Color.rgb(36, 224, 126)
-    private val violet = Color.rgb(176, 84, 255)
-    private val pink = Color.rgb(255, 82, 205)
+    private val blue = Color.rgb(0, 140, 255)
+    private val red = Color.rgb(255, 70, 120)
+    private val yellow = Color.rgb(255, 170, 60)
+    private val green = Color.rgb(0, 235, 210)
+    private val violet = Color.rgb(140, 80, 255)
+    private val pink = Color.rgb(240, 70, 235)
 
-    private val blobColors = intArrayOf(blue, red, yellow, green, violet, pink)
-    private val rainbow = intArrayOf(blue, red, yellow, green, violet, pink, blue)
+    private val blobColors = intArrayOf(green, blue, violet, pink, red, yellow)
+    private val rainbow = intArrayOf(green, blue, violet, pink, red, yellow, green)
     private val piF = Math.PI.toFloat()
 
     // Smoothed animation values.
@@ -116,6 +116,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private var orbY = 0f
 
     private var agsl: AgslGlow? = null
+    private var agslEdge: AgslGlow? = null
     private var agslFailed = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -141,6 +142,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     init {
         if (Build.VERSION.SDK_INT >= 33) {
             agsl = try {
+                agslEdge = AgslGlow()
                 AgslGlow()
             } catch (e: Throwable) {
                 null
@@ -265,6 +267,8 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
             drawScrim(canvas, w, h, vis)
             when (visual.style) {
                 GlowStyle.BOTTOM_GLOW -> {
+                    val active = max(mixListen, max(mixThink, mixSpeak)) * vis
+                    drawEdge(canvas, w, h, active * gain, mixThink)
                     drawBottom(canvas, w, h, mixListen * vis * gain)
                     drawOrb(canvas, mixThink * vis, gain, 0f)
                     drawWave(canvas, w, h, mixSpeak * vis * gain)
@@ -399,7 +403,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private fun drawEdge(canvas: Canvas, w: Float, h: Float, alpha: Float, think: Float) {
         if (alpha < 0.01f) return
         val pulse = 1f + 0.35f * think * sin(time * 4.5f)
-        val shader = agsl
+        val shader = agslEdge
         if (shader != null && !agslFailed) {
             try {
                 val driven = (level + 0.15f * think * (0.5f + 0.5f * sin(time * 4.5f))).coerceIn(0f, 1f)
@@ -410,7 +414,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
             }
         }
         val sweep = edgeSweep ?: return
-        val base = (5f + 9f * level) * density * pulse * (0.7f + 0.3f * visual.intensity)
+        val base = (8f + 12f * level) * density * pulse * (0.7f + 0.3f * visual.intensity)
         val corner = 44f * density
         localMatrix.setRotate(time * (40f + 110f * think), w / 2f, h / 2f)
         sweep.setLocalMatrix(localMatrix)
@@ -479,12 +483,12 @@ uniform float uGain;
 
 float3 pal(float x) {
     x = fract(x) * 6.0;
-    float3 c0 = float3(0.21, 0.50, 1.00);
-    float3 c1 = float3(1.00, 0.25, 0.35);
-    float3 c2 = float3(1.00, 0.80, 0.08);
-    float3 c3 = float3(0.14, 0.88, 0.49);
-    float3 c4 = float3(0.69, 0.33, 1.00);
-    float3 c5 = float3(1.00, 0.32, 0.80);
+    float3 c0 = float3(0.00, 0.92, 0.82);
+    float3 c1 = float3(0.00, 0.55, 1.00);
+    float3 c2 = float3(0.55, 0.31, 1.00);
+    float3 c3 = float3(0.94, 0.27, 0.92);
+    float3 c4 = float3(1.00, 0.27, 0.47);
+    float3 c5 = float3(1.00, 0.67, 0.24);
     float3 r = mix(c0, c1, smoothstep(0.0, 1.0, x));
     r = mix(r, c2, smoothstep(1.0, 2.0, x));
     r = mix(r, c3, smoothstep(2.0, 3.0, x));
@@ -507,11 +511,11 @@ half4 main(float2 p) {
         float d = max(-sd, 0.0);
         float ang = atan(p.y - 0.5 * uSize.y, p.x - 0.5 * uSize.x);
         float wob = 1.0 + 0.22 * sin(ang * 3.0 + uTime * 2.0) + 0.12 * sin(ang * 5.0 - uTime * 1.4);
-        float width = (16.0 + 30.0 * uLevel) * uDensity * uGain * wob;
+        float width = (26.0 + 40.0 * uLevel) * uDensity * uGain * wob;
         float bloom = exp(-d / (width * 0.55));
         float body = exp(-d / (width * 0.22));
         core = exp(-d / (width * 0.07));
-        a = clamp(bloom * 0.70 + body * 0.80 + core * 0.60, 0.0, 1.0);
+        a = clamp(bloom * 0.90 + body * 1.00 + core * 0.85, 0.0, 1.0);
         hue = ang / 6.2831853 + uTime * 0.09 + d / (uSize.x * 2.0);
     } else {
         float fromBottom = 1.0 - uv.y;

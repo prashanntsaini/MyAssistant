@@ -54,7 +54,7 @@ const DEFAULT_DAILY_LIMIT = Number(process.env.DEFAULT_DAILY_LIMIT || 100);
 const RATE_PER_USER = Number(process.env.RATE_PER_USER || 20);
 const DAY_OFFSET_MINUTES = Number(process.env.DAY_OFFSET_MINUTES || 330);
 const ROUND_ROBIN = (process.env.KEY_STRATEGY || '').toLowerCase() === 'round-robin';
-const MAX_BODY_BYTES = 1024 * 1024; // chat requests
+const MAX_BODY_BYTES = 8 * 1024 * 1024; // chat requests, with photos
 const MAX_UPLOAD_BYTES = 60 * 1024 * 1024; // voice samples
 const TOTAL_BUDGET_MS = 170_000; // the app waits 180 s
 const ATTEMPT_TIMEOUT_MS = 150_000;
