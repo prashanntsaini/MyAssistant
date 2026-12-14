@@ -10,11 +10,13 @@ pkg install -y git >/dev/null 2>&1 || true
 git config --global user.name "$USER"
 git config --global user.email "$USER@users.noreply.github.com"
 [ -d .git ] || git init -b main
-git add .
-git commit -m "$MSG" || true
-git branch -M main
 git remote remove origin 2>/dev/null || true
 git remote add origin "https://github.com/$USER/$REPO.git"
+# Put these files on top of what GitHub already has, so the push is not rejected.
+if git fetch origin main; then git reset -q --soft origin/main; fi
+git add -A
+git commit -m "$MSG" || true
+git branch -M main
 echo "Username: $USER  |  Password: apna GitHub TOKEN paste karo (repo + workflow permission)"
 git push -u origin main
 if [ -n "$TAG" ]; then
