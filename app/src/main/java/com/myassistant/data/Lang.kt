@@ -22,7 +22,7 @@ object Lang {
 
     private class Part(var head: String, var vowel: String, var inherent: Boolean, var tail: String = "")
 
-    fun roman(text: String): String = word.replace(text) { convert(it.value) }.replace('।', '.')
+    fun roman(text: String): String = word.replace(text) { Spelling.of(it.value) ?: convert(it.value) }.replace('।', '.')
         .map { if (it in '०'..'९') '0' + (it - '०') else it }.joinToString("")
 
     private fun convert(w: String): String {

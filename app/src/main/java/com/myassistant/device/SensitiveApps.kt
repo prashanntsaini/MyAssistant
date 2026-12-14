@@ -11,6 +11,12 @@ object SensitiveApps {
         "credit", "loan", "cred.club", "npci"
     )
 
+    /** Extra blocks when "control every app" is on: messages with OTPs and password managers. */
+    private val private_ = listOf("messaging", "mms", "sms", "password", "lastpass", "bitwarden", "keepass", "pay", "money", "trading", "binance", "crypto")
+
+    fun blockedForControlAll(packageName: String) =
+        isSensitive(packageName) || private_.any { packageName.lowercase().contains(it) }
+
     fun isSensitive(packageName: String): Boolean {
         val p = packageName.lowercase()
         return hints.any { p.contains(it) }

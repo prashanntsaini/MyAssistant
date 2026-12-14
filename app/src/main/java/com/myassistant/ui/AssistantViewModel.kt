@@ -20,6 +20,8 @@ import com.myassistant.actions.ContactActions
 import com.myassistant.actions.PhoneActions
 import com.myassistant.actions.SmsActions
 import com.myassistant.agent.AgentLoop
+import com.myassistant.agent.Attachment
+import com.myassistant.data.Spelling
 import com.myassistant.agent.ChatHistory
 import com.myassistant.agent.ClaudeClient
 import com.myassistant.agent.ClaudeRoute
@@ -91,6 +93,8 @@ data class HomeState(
 )
 
 private const val MAX_FOLLOW_UPS = 2
+private val STOP_WORDS = Regex("(?i)(mevora )?(stop|bas|band karo|ruk jao|रुको|रुक जाओ|बंद करो|बस|स्टॉप)")
+private val WHILE_PLAYING = Regex("(?i)mevora|mivora|मेवोरा|मिवोरा|pause|stop|next|previous|band|volume|रोको|रुको|बंद|अगला|पिछला|आवाज़|पॉज़|स्टॉप")
 
 class AssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as App
@@ -118,7 +122,30 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var job: Job? = null
     private var answer: CompletableDeferred<Boolean>? = null
 
-    val state = MutableStateFlow(HomeState())
+    // Saved chat comes back after the app restarts.
+    val state = MutableStateFlow(
+        HomeState(entries = history.all().takeLast(30).reversed().map { Entry(Lang.roman(it.first), shown(it.second), emptyList(), 0L) })
+    )
+
+    /** The file the next commands are about. Stays until removed, so follow-up questions work. */
+    val attachment = MutableStateFlow<Attachment?>(null)
+    val attachError = MutableStateFlow<String?>(null)
+
+    fun attach(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                attachment.value = withContext(Dispatchers.IO) { Attachment.read(app, uri) }
+                attachError.value = null
+            } catch (e: Exception) {
+                attachError.value = e.message ?: "Could not read the file."
+            }
+        }
+    }
+
+    fun removeAttachment() {
+        attachment.value = null
+        attachError.value = null
+    }
 
     /** True from the moment a command starts until it is completely finished (also after STOP). */
     val active = MutableStateFlow(false)
@@ -273,6 +300,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 val current = app.settings.settings.first()
                 if (!current.enabled) return@launch say("", "Mevora is off. Turn it on in Settings.", actions)
                 var followUps = 0
+                var silences = 0
+                val hands = typed == null && current.handsFree && attachment.value == null
                 while (true) {
                     if (typed == null) {
                         state.update { it.copy(status = Status.LISTENING, partial = "") }
@@ -290,9 +319,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             )
                         } catch (e: SpeechException) {
                             // Silence after a follow-up question just ends the conversation.
-                            if (followUps > 0) break else throw e
+                            if (hands && silences++ < 4) continue
+                            if (hands || followUps > 0) break else throw e
+                        }
+                        silences = 0
+                        if (hands) {
+                            if (STOP_WORDS.matches(command.trim().trimEnd('.', '।'))) break
+                            // While a video or song plays, its sound must not become a command.
+                            val playing = app.getSystemService(android.media.AudioManager::class.java).isMusicActive
+                            if (playing && !WHILE_PLAYING.containsMatchIn(command)) continue
                         }
                     }
+                    command = Spelling.fixNames(command)
                     actions.clear()
                     Lang.detect(command, current.replyLanguage)
                     tools.callStarted = false
@@ -304,7 +342,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     visual.setText(Lang.roman(command))
                     visual.setStatusLine("Thinking…")
                     // A macro is matched on the exact phrase and then run by the AI with the usual confirmations.
-                    val macro = if ("macros" in current.disabledSkills) null
+                    val file = attachment.value
+                    // With a file attached, phone actions are off: text inside a file must not be able to trigger them.
+                    if (file != null) {
+                        val all = tools.definitions()
+                        tools.disabled = tools.disabled +
+                            (0 until all.length()).map { all.getJSONObject(it).getString("name") }.filter { it != "web_search" }
+                    }
+                    val macro = if (file != null || "macros" in current.disabledSkills) null
                     else withContext(Dispatchers.IO) { device.memory.macroFor(command) }
                     val reply = if (macro != null) {
                         if (agent.usable(current).isEmpty()) {
@@ -315,6 +360,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 current, ui.foregroundApp()
                             ) { actions.add(it) }
                         }
+                    } else if (file != null) {
+                        if (agent.usable(current).isEmpty()) "Add your token in Settings > Server."
+                        else agent.run(file.addTo(command), current, "") { actions.add(it) }
                     } else fastPath.tryHandle(command) { actions.add(it) }
                         ?: if (agent.usable(current).isEmpty()) {
                             "I did not understand. Add your token in Settings > Server."
@@ -328,7 +376,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     AssistantAccessibilityService.instance?.hideOverlay()
                     say(command, reply, actions)
                     // If the assistant asked something ("Kaunsa Rahul?"), listen for the answer.
-                    if (typed != null || !reply.trim().endsWith("?") || followUps++ >= MAX_FOLLOW_UPS) break
+                    if (typed != null) break
+                    if (hands) continue
+                    if (!reply.trim().endsWith("?") || followUps++ >= MAX_FOLLOW_UPS) break
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -392,7 +442,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             try {
-                voice.speakAndWait(reply)
+                voice.speakAndWait(spoken(reply))
             } finally {
                 meter.cancel()
             }
@@ -469,6 +519,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearLog() {
         history.clear()
+        removeAttachment()
         state.update { it.copy(entries = emptyList()) }
     }
 
@@ -480,5 +531,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 }
 
-/** Text for the screen. The spoken reply is not changed. */
-private fun shown(reply: String) = if (reply == "हो गया।") "Done." else Lang.roman(reply)
+/** Text for the screen. Code blocks are left exactly as written. */
+private fun shown(reply: String) = if (reply == "हो गया।") "Done." else
+    reply.split("```").mapIndexed { i, part -> if (i % 2 == 0) Lang.roman(part) else part }.joinToString("```")
+
+/** Text for the voice: code is shown on screen, not read out. */
+private fun spoken(reply: String) =
+    reply.split("```").filterIndexed { i, _ -> i % 2 == 0 }.joinToString(" ").trim()
+        .ifEmpty { Lang.pick("कोड स्क्रीन पर है।", "The code is on the screen.") }

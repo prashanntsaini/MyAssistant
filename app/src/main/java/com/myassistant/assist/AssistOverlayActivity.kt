@@ -46,6 +46,10 @@ class AssistOverlayActivity : ComponentActivity() {
             finish()
             return
         }
+        // Step aside once a command is heard, so screen control reaches the app underneath.
+        lifecycleScope.launch {
+            assistant.state.collect { if (it.status == com.myassistant.ui.Status.THINKING) moveTaskToBack(true) }
+        }
         begin()
     }
 

@@ -75,6 +75,7 @@ class UiController(
         UiPolicy.neverAllowed(packageName, context.packageName) ->
             "Screen control is never allowed in ${label(packageName)}."
         packageName == PLAY_STORE && installTarget != null -> null
+        settings.controlAll && !com.myassistant.device.SensitiveApps.blockedForControlAll(packageName) -> null
         packageName !in settings.allowedApps ->
             "Screen control is not allowed in ${label(packageName)}. The owner can allow it in Settings."
         else -> null

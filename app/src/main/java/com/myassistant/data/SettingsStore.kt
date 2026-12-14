@@ -43,6 +43,10 @@ data class Settings(
     val providerOrder: List<String> = Provider.defaultOrder,
     val disabledProviders: Set<String> = emptySet(),
     val allowedApps: Set<String> = UiPolicy.defaultAllowed,
+    /** Floating bubble, and keep listening after each command. */
+    val handsFree: Boolean = true,
+    /** Screen control in every app except sensitive ones. */
+    val controlAll: Boolean = false,
     val dmCap: Int = 20,
     val followCap: Int = 20,
     /** Name of an installed text-to-speech voice. Empty means the phone's default for the language. */
@@ -127,6 +131,8 @@ class SettingsStore(private val context: Context) {
         val providerOrder = stringPreferencesKey("provider_order")
         val disabledProviders = stringSetPreferencesKey("disabled_providers")
         val allowedApps = stringSetPreferencesKey("allowed_apps")
+        val handsFree = booleanPreferencesKey("hands_free")
+        val controlAll = booleanPreferencesKey("control_all")
         val dmCap = intPreferencesKey("dm_cap")
         val followCap = intPreferencesKey("follow_cap")
         val ttsVoice = stringPreferencesKey("tts_voice")
@@ -167,6 +173,8 @@ class SettingsStore(private val context: Context) {
             providerOrder = p[Keys.providerOrder]?.split(",")?.filter { it.isNotBlank() } ?: d.providerOrder,
             disabledProviders = p[Keys.disabledProviders] ?: d.disabledProviders,
             allowedApps = p[Keys.allowedApps] ?: d.allowedApps,
+            handsFree = p[Keys.handsFree] ?: d.handsFree,
+            controlAll = p[Keys.controlAll] ?: d.controlAll,
             dmCap = p[Keys.dmCap] ?: d.dmCap,
             followCap = p[Keys.followCap] ?: d.followCap,
             ttsVoice = p[Keys.ttsVoice] ?: d.ttsVoice,
@@ -207,6 +215,8 @@ class SettingsStore(private val context: Context) {
             p[Keys.providerOrder] = s.providerOrder.joinToString(",")
             p[Keys.disabledProviders] = s.disabledProviders
             p[Keys.allowedApps] = s.allowedApps
+            p[Keys.handsFree] = s.handsFree
+            p[Keys.controlAll] = s.controlAll
             p[Keys.dmCap] = s.dmCap
             p[Keys.followCap] = s.followCap
             p[Keys.ttsVoice] = s.ttsVoice

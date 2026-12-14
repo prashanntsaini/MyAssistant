@@ -600,6 +600,12 @@ private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (
 @Composable
 private fun ScreenPage(draft: Settings, onChange: (Settings) -> Unit) {
     val context = LocalContext.current
+    SwitchRow("Bubble and hands-free", "Floating bubble; keeps listening until you say stop", draft.handsFree) {
+        onChange(draft.copy(handsFree = it))
+    }
+    SwitchRow("Control every app", "Banking, payment, SMS and password apps stay blocked by name, so check yours", draft.controlAll) {
+        onChange(draft.copy(controlAll = it))
+    }
     Field("Daily messages per app", draft.dmCap.toString()) {
         onChange(draft.copy(dmCap = it.filter(Char::isDigit).take(3).toIntOrNull() ?: 0))
     }

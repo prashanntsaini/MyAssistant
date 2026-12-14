@@ -17,7 +17,7 @@ class ChatHistory(private val file: File? = null) {
     fun all(): List<Pair<String, String>> = items.toList()
 
     fun add(command: String, reply: String) {
-        items.addLast(command to reply)
+        items.addLast(Attachment.strip(command) to reply)
         // Capped by count and size so free models are not overloaded.
         while (items.size > 30 || (items.size > 1 && items.sumOf { it.first.length + it.second.length } > 16_000)) items.removeFirst()
         save()

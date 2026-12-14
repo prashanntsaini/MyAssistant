@@ -2,6 +2,9 @@ package com.myassistant.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.TextButton
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -95,6 +98,11 @@ fun HomeScreen(
     val context = LocalContext.current
     var typed by rememberSaveable { mutableStateOf("") }
     val busy = state.status != Status.IDLE
+    val attachment by viewModel.attachment.collectAsStateWithLifecycle()
+    val attachError by viewModel.attachError.collectAsStateWithLifecycle()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.attach(uri)
+    }
     // The log is newest first; a chat reads oldest first.
     val chat = remember(state.entries) { state.entries.reversed() }
     val listState = rememberLazyListState()
@@ -180,6 +188,17 @@ fun HomeScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )
+        }
+        attachError?.let {
+            Text(it, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
+        }
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) { Text("📎 Add file") }
+            attachment?.let { file ->
+                Text(file.name, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = viewModel::removeAttachment, enabled = !busy) { Text("Remove") }
+            }
         }
         ChatInput(
             typed = typed,
@@ -306,12 +325,33 @@ private fun AssistantText(text: String, at: Long, name: String, animate: Boolean
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Avatar(name)
-        SelectionContainer(Modifier.weight(1f)) {
-            Text(
-                text.take(shown),
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)
-            )
+        Column(Modifier.weight(1f)) {
+            SelectionContainer {
+                Text(
+                    text.take(shown),
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)
+                )
+            }
+            if (shown >= text.length) SaveCodeButtons(text)
         }
+    }
+}
+
+private val codeBlock = Regex("(?:File:[ \\t]*`?([\\w.\\-/]+)`?[^\\n]*\\n\\s*)?```[\\w+\\-]*\\n([\\s\\S]*?)```")
+
+/** One button per code block: the owner chooses where the new or edited file is saved. */
+@Composable
+private fun SaveCodeButtons(reply: String) {
+    val context = LocalContext.current
+    var code by rememberSaveable { mutableStateOf("") }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(code.toByteArray()) }
+        }.onFailure { android.widget.Toast.makeText(context, "Could not save the file.", android.widget.Toast.LENGTH_LONG).show() }
+    }
+    codeBlock.findAll(reply).forEachIndexed { i, match ->
+        val name = match.groupValues[1].substringAfterLast('/').ifEmpty { "code${i + 1}.txt" }
+        TextButton(onClick = { code = match.groupValues[2]; saver.launch(name) }) { Text("Save $name") }
     }
 }
 

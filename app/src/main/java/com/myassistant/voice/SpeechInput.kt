@@ -84,6 +84,13 @@ class SpeechInput(private val context: Context) {
                     // Wait through short pauses so a long command is not cut off (some phones ignore this).
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                // Android 13+: hint the recognizer about names it often gets wrong.
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    intent.putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_BIASING_STRINGS,
+                        ArrayList(com.myassistant.data.Spelling.brands.values.distinct())
+                    )
+                }
                 recognizer.startListening(intent)
             }
         } finally {
