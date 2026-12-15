@@ -12,8 +12,8 @@ android {
         applicationId = "com.myassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "3.5"
+        versionCode = 37
+        versionName = "3.7"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

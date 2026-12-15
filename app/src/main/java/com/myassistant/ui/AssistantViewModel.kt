@@ -37,6 +37,10 @@ import com.myassistant.data.Lang
 import com.myassistant.data.ReplyLanguage
 import com.myassistant.data.Settings
 import com.myassistant.device.Device
+import com.myassistant.live.LiveHost
+import com.myassistant.live.LivePhase
+import com.myassistant.live.LiveRoute
+import com.myassistant.live.LiveSession
 import com.myassistant.visual.AssistantVisual
 import com.myassistant.visual.ToolStatus
 import com.myassistant.visual.VisualState
@@ -106,7 +110,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val speaker = Speaker(app)
     private val voice = VoiceEngine(app.settings, speaker, app.voiceProvider, app.voiceCache)
     private val phone = PhoneActions(app)
-    private val confirmer = Confirmer { hindi, english -> confirm(hindi, english) }
+    /** The realtime conversation, while there is one. */
+    private var live: LiveSession? = null
+    private val confirmer = Confirmer { hindi, english -> live?.confirm(hindi, english) ?: confirm(hindi, english) }
     private val ui = UiController(app, phone, ActionCaps(app), confirmer)
     /** Memory, macros, reminders, calendar and phone toggles. The Skills screen reads and edits these too. */
     val device = Device(app, phone)
@@ -162,6 +168,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** True from the moment a command starts until it is completely finished (also after STOP). */
     val active = MutableStateFlow(false)
+
+    /** True during a realtime (Live) conversation. */
+    val liveActive = MutableStateFlow(false)
     private val stopper: () -> Unit = { stop() }
     val settings: StateFlow<Settings> =
         app.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
@@ -290,7 +299,113 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun listen() = startCommand(null)
+    fun listen() {
+        val s = app.latestSettings
+        if (s.enabled && s.liveDefault && liveRoute(s) != null) startLive() else startCommand(null)
+    }
+
+    /** Where a live conversation connects: the owner's server, or Google with the phone's own Gemini key. Null when neither is set. */
+    private fun liveRoute(s: Settings): LiveRoute? = if (s.serverMode) {
+        app.settings.proxyToken().takeIf { it.isNotBlank() }?.let { LiveRoute.Server(s.proxyUrl.trim(), it) }
+    } else {
+        app.settings.key(Provider.GEMINI).takeIf { it.isNotBlank() }?.let { LiveRoute.Direct(it) }
+    }
+
+    /** Starts a realtime conversation: talk freely, interrupt any time, the assistant can use the whole phone. */
+    fun startLive() {
+        if (job?.isActive == true || live != null) return
+        val s = app.latestSettings
+        if (!s.enabled) {
+            state.update { it.copy(voiceNote = "Mevora is off. Turn it on in Settings.") }
+            return
+        }
+        val route = liveRoute(s)
+        if (route == null) {
+            state.update { it.copy(voiceNote = "Live needs your token in Settings > Server (or a Gemini key).") }
+            return
+        }
+        voice.stop()
+        visual.cancelPreview()
+        beginTask()
+        liveActive.value = true
+        liveStatus = Status.THINKING
+        state.update { it.copy(status = Status.THINKING, partial = "", voiceNote = null) }
+        visual.setState(VisualState.THINKING)
+        visual.setText("")
+        val session = LiveSession(route, s, tools, ui, { claudeLoop.systemPrompt(it) }, app.packageName, liveHost)
+        live = session
+        session.start()
+    }
+
+    @Volatile private var liveStatus = Status.IDLE
+
+    private val liveHost = object : LiveHost {
+        override fun onPhase(phase: LivePhase) {
+            val (status, look) = when (phase) {
+                LivePhase.CONNECTING, LivePhase.THINKING -> Status.THINKING to VisualState.THINKING
+                LivePhase.LISTENING -> Status.LISTENING to VisualState.LISTENING
+                LivePhase.SPEAKING -> Status.SPEAKING to VisualState.SPEAKING
+            }
+            liveStatus = status
+            state.update { if (it.status == Status.CONFIRMING) it else it.copy(status = status) }
+            visual.setFakeLevel(false)
+            visual.setState(look)
+            if (phase == LivePhase.LISTENING) visual.setText("")
+        }
+
+        override fun onUserText(text: String) {
+            val shownText = Lang.roman(text)
+            state.update { it.copy(partial = shownText) }
+            visual.setText(shownText)
+        }
+
+        override fun onReplyText(text: String) {
+            visual.setText(shown(text))
+        }
+
+        override fun onLevel(level: Float, assistantSpeaking: Boolean) {
+            visual.setLevel(level)
+        }
+
+        override fun onTurn(user: String, reply: String, actions: List<String>) {
+            record(user, reply, actions)
+            // record() shows "idle"; a live conversation is still going.
+            state.update { it.copy(status = liveStatus, partial = "") }
+        }
+
+        override fun onStatusLine(text: String) {
+            visual.setStatusLine(text)
+        }
+
+        override fun showQuestion(text: String, yes: () -> Unit, no: () -> Unit) {
+            state.update { it.copy(status = Status.CONFIRMING, question = Lang.roman(text), partial = "") }
+            visual.showQuestion(Lang.roman(text), yes, no)
+        }
+
+        override fun endQuestion() {
+            state.update { it.copy(status = liveStatus, question = null, partial = "") }
+            visual.endQuestion(VisualState.THINKING)
+        }
+
+        override suspend fun speakLocal(text: String) {
+            voice.speakAndWait(text)
+        }
+
+        override fun stopLocalSpeech() {
+            voice.stop()
+        }
+
+        override fun onEnded(message: String?) {
+            viewModelScope.launch(Dispatchers.Main) {
+                live = null
+                liveActive.value = false
+                liveStatus = Status.IDLE
+                if (message != null) visual.flashError()
+                endTask()
+                state.update { it.copy(status = Status.IDLE, partial = "", question = null, voiceNote = message) }
+            }
+        }
+    }
 
     fun submit(text: String) {
         if (text.isNotBlank()) startCommand(text.trim())
@@ -490,7 +605,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         state.update { it.copy(status = Status.CONFIRMING, question = Lang.roman(question), partial = "") }
         visual.showQuestion(Lang.roman(question), { answer(true) }, { answer(false) })
         val speaking = launch { voice.speakAndWait(question) }
-        // A tap on Haan or Nahi while the question is still being read out stops the reading at once.
+        // A tap on Yes or No while the question is still being read out stops the reading at once.
         val watcher = launch {
             result.await()
             speaking.cancel()
@@ -538,6 +653,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun stop() {
         job?.cancel()
         job = null
+        live?.stop()
+        live = null
+        liveActive.value = false
+        liveStatus = Status.IDLE
         voice.stop()
         endTask()
         state.update { it.copy(status = Status.IDLE, partial = "", question = null, file = null) }
@@ -551,6 +670,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        live?.stop()
+        live = null
         if (app.stopHandler === stopper) app.stopHandler = null
         endTask()
         voice.stop()

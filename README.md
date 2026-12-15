@@ -1,3 +1,22 @@
+# Mevora 3.7: plain black and white, English only, cleaner Home
+- **No colour:** the whole app is black, white and grey (light and dark). The white glow, the card and the Yes / No buttons are grey too. The colour bloom when the app opens and the Orb are gone (the Orb glow style is removed from Settings > Look).
+- **Floating button:** off by default now. Turn it on in Settings > Screen > "Floating button". It has a small cross in the corner that closes it at any time. Hands-free is a separate switch.
+- **English only:** all screens, replies, games and prompts are English. Hindi and Hinglish commands are still understood.
+- **Home:** the model picker sits at the top, the empty screen shows a greeting and up to four suggestions that change with the time of day and what is waiting for you (overdue people, habits, worries). Replies have proper copy and share icons (the copy icon turns into a tick). Attach is a paperclip inside the message bar, Live is a wave icon, a file waiting to be sent is a small chip with a close button. No emoji anywhere.
+- **Tabs:** Chat, Today, Tools, Mind, Life (Special moved into Life). Mind and Life have chips to switch between groups (Mind: Check-in, Calm. Life: Money, People, Habits, Decide). Today shows what needs you first and leaves out empty cards. Tools are grouped.
+Not yet compiled (no Android SDK here). If Android Studio shows a red error, send me the exact text.
+
+# Mevora 3.6: Live (realtime voice) with full screen control
+Talk like a phone call, the way ChatGPT voice and Gemini Live work: the mic streams all the time, the answer starts speaking at once, and you can **talk over it** to interrupt. While you talk it can open apps, read the screen, tap, type, scroll, call and message through the same tools as before (the Haan / Nahi question before calls, messages and risky taps is still enforced inside the app, also by voice).
+- **Start it:** the mic button, the floating bubble and the wake word now start Live (Settings > Live > "Mic button starts Live"). There is also a "Live" button on the Home screen. If Live cannot connect (no token), the old one-command mode is used.
+- **Sees the screen:** the assistant can take a picture of the screen when it needs to (photos, videos, maps, games). With Settings > Live > "Share my screen" a small picture goes up about once a second. Banking, payment, SMS, password and system screens are never sent. Needs Accessibility, Android 11+.
+- **Live transcript:** your words and its words show on the glow card and are saved in the chat and the action log.
+- **Voice:** Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. The model name can be edited in Settings > Live because Google renames realtime models.
+- **Keys stay on the server:** the proxy has a new WebSocket route `/live` (see `proxy/README.md`). It needs **Node 22** on Render (`render.yaml` sets it). Without a server, a Gemini key on the phone works too.
+- **Ends by itself** after a quiet minute and when you say bye.
+- **Echo:** the mic uses the phone's echo canceller so you can interrupt on the loudspeaker. Earphones are better on phones with a weak canceller.
+Not yet compiled (no Android SDK here). The server part is tested: `cd proxy && node test-live.js`. If Android Studio shows a red error, send me the exact text.
+
 # Mevora 3.5 also runs on Windows
 New `desktop/` folder: a Windows (any Java desktop) version with the Today, Special, Mind and Life tabs and typed commands. See `desktop/README.md`. Double-click `desktop/run-windows.bat`, or `desktop/build-exe-windows.bat` for an .exe.
 

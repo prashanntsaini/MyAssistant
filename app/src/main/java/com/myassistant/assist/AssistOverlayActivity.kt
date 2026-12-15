@@ -50,6 +50,10 @@ class AssistOverlayActivity : ComponentActivity() {
         lifecycleScope.launch {
             assistant.state.collect { if (it.status == com.myassistant.ui.Status.THINKING) moveTaskToBack(true) }
         }
+        // A live conversation goes on while the owner uses the phone, so this screen must not block the apps underneath.
+        lifecycleScope.launch {
+            assistant.liveActive.collect { if (it) moveTaskToBack(true) }
+        }
         begin()
     }
 

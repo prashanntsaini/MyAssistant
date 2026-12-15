@@ -110,7 +110,7 @@ fun VoiceStudioScreen(vm: VoiceStudioViewModel, onBack: () -> Unit, onPermission
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
                     Text(busy, Modifier.weight(1f))
-                    if (busy.startsWith("Voice")) TextButton(onClick = vm::stopPlayback) { Text("Ruko") }
+                    if (busy.startsWith("Voice")) TextButton(onClick = vm::stopPlayback) { Text("Stop") }
                 }
             }
 
@@ -205,7 +205,7 @@ fun VoiceStudioScreen(vm: VoiceStudioViewModel, onBack: () -> Unit, onPermission
                             }
                             if (clip != null && !isRecording) {
                                 if (state.playingLine == index) {
-                                    TextButton(onClick = vm::stopPlayback) { Text("Ruko") }
+                                    TextButton(onClick = vm::stopPlayback) { Text("Stop") }
                                 } else {
                                     TextButton(onClick = { vm.playClip(index) }, enabled = state.recordingLine == null) { Text("Suno") }
                                 }

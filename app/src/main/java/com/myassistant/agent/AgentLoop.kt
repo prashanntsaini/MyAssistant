@@ -1,6 +1,5 @@
 package com.myassistant.agent
 
-import com.myassistant.data.ReplyLanguage
 import com.myassistant.data.Settings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -110,11 +109,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
     private fun message(role: String, text: String) = JSONObject().put("role", role).put("content", text)
 
     fun systemPrompt(s: Settings): String {
-        val language = when (s.replyLanguage) {
-            ReplyLanguage.SAME -> "If the owner speaks Hindi (in any script) or Hinglish, reply in Hindi written in Devanagari. If the owner speaks English, reply in English."
-            ReplyLanguage.HINDI -> "Always reply in Hindi written in Devanagari."
-            ReplyLanguage.ENGLISH -> "Always reply in English."
-        }
+        val language = "Always reply in English, even when the owner speaks Hindi or Hinglish. You still understand Hindi and Hinglish."
         return """
             You are ${s.assistantName}, a personal voice assistant on your owner's Android phone.
             Personality: ${s.personality}.
@@ -159,7 +154,6 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             reply in one or two short sentences. For a question, give a deep, complete answer with reasons, details
             and examples. For facts, current events or research, call web_search first (several times if needed) and
             say when the results do not cover something. For weather, call the weather tool.
-            In Hindi replies write Hindi words in Devanagari and English words in English letters.
             Use the tools to carry out commands. Say something was done only when a tool result confirms it.
             You can open apps and links, search YouTube, find contacts, make SIM and WhatsApp calls, send SMS,
             answer or end calls, try the loudspeaker, send chat messages and operate allowed apps on screen.

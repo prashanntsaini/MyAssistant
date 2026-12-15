@@ -77,7 +77,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.myassistant.control.UiPolicy
 import com.myassistant.data.GlowStyle
 import com.myassistant.data.Provider
-import com.myassistant.data.ReplyLanguage
+import com.myassistant.data.DEFAULT_LIVE_MODEL
+import com.myassistant.data.LIVE_VOICES
 import com.myassistant.data.Settings
 import com.myassistant.data.VisualTheme
 import com.myassistant.data.WakeEngineType
@@ -88,6 +89,7 @@ private enum class Page(val title: String) {
     ASSISTANT("Assistant"),
     WAKE("Wake word"),
     VOICE("Voice and speech"),
+    LIVE("Live (realtime)"),
     LOOK("Look"),
     SCREEN("Screen control"),
     PROXY("Server"),
@@ -191,6 +193,10 @@ fun SettingsScreen(
                     null, "voice awaaz speed pitch tts clone elevenlabs studio",
                 ) { open(Page.VOICE) },
                 SettingItem(
+                    "Your assistant", Icons.Default.Star, "Live (realtime)", "Talk freely, interrupt any time, screen control",
+                    if (draft.liveDefault) "On" else "Off", "live realtime voice gemini interrupt screen share model awaaz baat",
+                ) { open(Page.LIVE) },
+                SettingItem(
                     "How you use ${draft.assistantName}", Icons.Default.Build, "Skills", "Notes, macros, reminders",
                     null, "skills notes macros reminders yaaddasht",
                 ) { onSkills() },
@@ -232,6 +238,7 @@ fun SettingsScreen(
                     Page.ASSISTANT -> AssistantPage(draft) { draft = it }
                     Page.WAKE -> WakePage(draft, wakeKey, { wakeKey = it }, viewModel) { draft = it }
                     Page.VOICE -> VoicePage(draft, viewModel, onVoice) { draft = it }
+                    Page.LIVE -> LivePage(draft) { draft = it }
                     Page.LOOK -> LookPage(draft, viewModel) { draft = it }
                     Page.SCREEN -> ScreenPage(draft) { draft = it }
                     Page.PROXY -> ProxyPage(draft, proxyToken, { proxyToken = it }) { draft = it }
@@ -398,16 +405,6 @@ private fun AssistantPage(draft: Settings, onChange: (Settings) -> Unit) {
     SwitchRow("Assistant on", "No commands will run while off", draft.enabled) { onChange(draft.copy(enabled = it)) }
     Field("Assistant name", draft.assistantName) { onChange(draft.copy(assistantName = it)) }
     Field("Personality", draft.personality) { onChange(draft.copy(personality = it)) }
-    Label("Reply language")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ReplyLanguage.entries.forEach { language ->
-            FilterChip(
-                selected = draft.replyLanguage == language,
-                onClick = { onChange(draft.copy(replyLanguage = language)) },
-                label = { Text(language.label) }
-            )
-        }
-    }
     Label("I speak (speech recognition)")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("hi-IN" to "Hindi / Hinglish", "en-IN" to "English").forEach { (locale, label) ->
@@ -513,7 +510,7 @@ private fun WakePage(
                 TextButton(onClick = {
                     viewModel.removeWakeWord()
                     onChange(draft.copy(wakeCustomPpn = false))
-                }) { Text("Hatao") }
+                }) { Text("Remove") }
             }
         }
         if (note.isNotEmpty()) Hint(note)
@@ -540,7 +537,7 @@ private fun VoicePage(draft: Settings, viewModel: AssistantViewModel, onVoice: (
         Button(onClick = { viewModel.testVoice(draft.ttsVoice, draft.ttsRate, draft.ttsPitch) }) { Text("Sunke dekho") }
     }
     Hint(
-        "Abhi: " + (voices.firstOrNull { it.name == draft.ttsVoice }?.label ?: if (draft.ttsVoice.isEmpty()) "phone default voice" else draft.ttsVoice)
+        "Current: " + (voices.firstOrNull { it.name == draft.ttsVoice }?.label ?: if (draft.ttsVoice.isEmpty()) "phone default voice" else draft.ttsVoice)
     )
     if (!showVoices) return
     if (voices.isEmpty()) {
@@ -561,9 +558,42 @@ private fun VoicePage(draft: Settings, viewModel: AssistantViewModel, onVoice: (
 }
 
 @Composable
+private fun LivePage(draft: Settings, onChange: (Settings) -> Unit) {
+    Hint(
+        "Live is a real conversation, like a phone call: you speak, the assistant answers at once, and you can " +
+            "talk over it. While you talk it can open apps, read the screen, tap and type for you. " +
+            "It needs your token in Settings > Server (or a Gemini key on this phone)."
+    )
+    SwitchRow(
+        "Mic button starts Live", "Mic button, floating bubble and wake word start a live conversation. Off = the old one-command mode.",
+        draft.liveDefault
+    ) { onChange(draft.copy(liveDefault = it)) }
+    SwitchRow(
+        "Share my screen", "While live, a small picture of the screen goes up about once a second so it can see what you see. " +
+            "Banking, payment, messages, password and system screens are never sent. Needs Accessibility (Android 11+).",
+        draft.liveScreenShare
+    ) { onChange(draft.copy(liveScreenShare = it)) }
+    Label("Voice")
+    LIVE_VOICES.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { v ->
+                if (v == draft.liveVoice) Button(onClick = { onChange(draft.copy(liveVoice = v)) }) { Text(v) }
+                else OutlinedButton(onClick = { onChange(draft.copy(liveVoice = v)) }) { Text(v) }
+            }
+        }
+    }
+    Field("Live model", draft.liveModel) { onChange(draft.copy(liveModel = it.trim())) }
+    Hint("Only change this if Google renames the realtime model. Leave it empty to go back to $DEFAULT_LIVE_MODEL.")
+    Hint(
+        "Tip: use earphones for the best interruption. On a loudspeaker the phone cancels its own voice, but some phones do it badly. " +
+            "Screen control still follows the app list in Settings > Screen control (or \"Control every app\")."
+    )
+}
+
+@Composable
 private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (Settings) -> Unit) {
     Hint(
-        "While listening, thinking or speaking, a colorful glow and small card appear over any app. " +
+        "While listening, thinking or speaking, a white glow and small card appear over any app. " +
             "To show over other apps, turn on Accessibility or \"Display over other apps\". " +
             "The glow moves with your live voice."
     )
@@ -592,7 +622,7 @@ private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (
         }
     }
     Button(onClick = { viewModel.previewVisual(draft) }, modifier = Modifier.fillMaxWidth()) {
-        Text("Preview (har state 2 second)")
+        Text("Preview (each state for 2 seconds)")
     }
     Hint("Preview shows Listening, Thinking, Speaking, Yes/No and Error one after another.")
 }
@@ -600,7 +630,10 @@ private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (
 @Composable
 private fun ScreenPage(draft: Settings, onChange: (Settings) -> Unit) {
     val context = LocalContext.current
-    SwitchRow("Bubble and hands-free", "Floating bubble; keeps listening until you say stop", draft.handsFree) {
+    SwitchRow("Floating button", "A small button over other apps. Tap its cross to close it; turn it on again here", draft.floatingBubble) {
+        onChange(draft.copy(floatingBubble = it))
+    }
+    SwitchRow("Hands-free", "Keep listening after each command until you say stop", draft.handsFree) {
         onChange(draft.copy(handsFree = it))
     }
     SwitchRow("Control every app", "Banking, payment, SMS and password apps stay blocked by name, so check yours", draft.controlAll) {

@@ -52,35 +52,15 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
         }
     }
 
-    // Opening the app: the screen rises and settles in, while a soft colour bloom fades away on top.
-    var entered by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    val reveal by animateFloatAsState(
-        targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
-        label = "reveal"
-    )
-
     JarvisTheme {
         BackHandler(enabled = screen != Screen.HOME) { up() }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    alpha = reveal
-                    val scale = 0.94f + 0.06f * reveal
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = (1f - reveal) * 56f
-                }
-        ) {
+        Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = screen,
             transitionSpec = {
-                (fadeIn(tween(340)) + scaleIn(initialScale = 0.96f, animationSpec = tween(340, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(160)) + scaleOut(targetScale = 1.02f, animationSpec = tween(160)))
+                fadeIn(tween(200)) togetherWith fadeOut(tween(120))
             },
             label = "screen"
         ) { target ->
@@ -108,23 +88,6 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
                 Screen.PERMISSIONS -> PermissionsScreen(onBack = { up() })
             }
         }
-        }
-        // The colour bloom: bright at the very first frame, gone before the app has settled.
-        if (reveal < 0.995f) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFF4285F4).copy(alpha = 0.55f * (1f - reveal)),
-                                Color(0xFF9B59F5).copy(alpha = 0.35f * (1f - reveal)),
-                                Color(0xFFFF6BB5).copy(alpha = 0.18f * (1f - reveal)),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
         }
         }
         }

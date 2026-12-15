@@ -43,12 +43,13 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private val choreographer = Choreographer.getInstance()
 
     // Vivid, fully saturated colours: they stay bright on top of both light and dark screens.
-    private val blue = Color.rgb(0, 140, 255)
-    private val red = Color.rgb(255, 70, 120)
-    private val yellow = Color.rgb(255, 170, 60)
-    private val green = Color.rgb(0, 235, 210)
-    private val violet = Color.rgb(140, 80, 255)
-    private val pink = Color.rgb(240, 70, 235)
+    // Black and white only: the glow is shades of white, so it never looks colourful.
+    private val blue = Color.rgb(255, 255, 255)
+    private val red = Color.rgb(214, 214, 214)
+    private val yellow = Color.rgb(232, 232, 232)
+    private val green = Color.rgb(245, 245, 245)
+    private val violet = Color.rgb(190, 190, 190)
+    private val pink = Color.rgb(222, 222, 222)
 
     private val blobColors = intArrayOf(green, blue, violet, pink, red, yellow)
     private val rainbow = intArrayOf(green, blue, violet, pink, red, yellow, green)
@@ -191,11 +192,11 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
         orbSweep = SweepGradient(orbX, orbY, rainbow, null)
         scrimShader = LinearGradient(
             0f, fh * 0.40f, 0f, fh,
-            Color.argb(0, 0, 0, 0), Color.argb(170, 4, 6, 16), Shader.TileMode.CLAMP
+            Color.argb(0, 0, 0, 0), Color.argb(170, 0, 0, 0), Shader.TileMode.CLAMP
         )
         flashShader = LinearGradient(
             0f, fh * 0.62f, 0f, fh,
-            Color.argb(0, 255, 87, 34), Color.argb(235, 255, 61, 0), Shader.TileMode.CLAMP
+            Color.argb(0, 255, 255, 255), Color.argb(200, 255, 255, 255), Shader.TileMode.CLAMP
         )
     }
 
@@ -270,16 +271,11 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
                     val active = max(mixListen, max(mixThink, mixSpeak)) * vis
                     drawEdge(canvas, w, h, active * gain, mixThink)
                     drawBottom(canvas, w, h, mixListen * vis * gain)
-                    drawOrb(canvas, mixThink * vis, gain, 0f)
                     drawWave(canvas, w, h, mixSpeak * vis * gain)
                 }
                 GlowStyle.EDGE_GLOW -> {
                     val m = max(mixListen, max(mixThink, mixSpeak)) * vis
                     drawEdge(canvas, w, h, m * gain, mixThink)
-                }
-                GlowStyle.ORB -> {
-                    val m = (mixListen + mixThink + mixSpeak).coerceAtMost(1f) * vis
-                    drawOrb(canvas, m, gain, level)
                 }
             }
         }
@@ -296,7 +292,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
             canvas.drawRect(0f, h * 0.40f, w, h, scrimPaint)
         } else {
             scrimPaint.shader = null
-            scrimPaint.color = Color.argb((a * 64f).toInt().coerceIn(0, 255), 4, 6, 16)
+            scrimPaint.color = Color.argb((a * 64f).toInt().coerceIn(0, 255), 0, 0, 0)
             canvas.drawRect(0f, 0f, w, h, scrimPaint)
         }
     }
@@ -483,12 +479,12 @@ uniform float uGain;
 
 float3 pal(float x) {
     x = fract(x) * 6.0;
-    float3 c0 = float3(0.00, 0.92, 0.82);
-    float3 c1 = float3(0.00, 0.55, 1.00);
-    float3 c2 = float3(0.55, 0.31, 1.00);
-    float3 c3 = float3(0.94, 0.27, 0.92);
-    float3 c4 = float3(1.00, 0.27, 0.47);
-    float3 c5 = float3(1.00, 0.67, 0.24);
+    float3 c0 = float3(0.96, 0.96, 0.96);
+    float3 c1 = float3(1.00, 1.00, 1.00);
+    float3 c2 = float3(0.78, 0.78, 0.78);
+    float3 c3 = float3(0.92, 0.92, 0.92);
+    float3 c4 = float3(0.84, 0.84, 0.84);
+    float3 c5 = float3(0.98, 0.98, 0.98);
     float3 r = mix(c0, c1, smoothstep(0.0, 1.0, x));
     r = mix(r, c2, smoothstep(1.0, 2.0, x));
     r = mix(r, c3, smoothstep(2.0, 3.0, x));

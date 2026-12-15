@@ -21,7 +21,7 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 enum class ReplyLanguage(val label: String) { SAME("Same as me"), HINDI("Hindi"), ENGLISH("English") }
 
 /** How the assistant screen looks while it is active (Settings > Look). */
-enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDGE_GLOW("Edge glow"), ORB("Orb") }
+enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDGE_GLOW("Edge glow") }
 
 enum class VisualTheme(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 
@@ -30,7 +30,7 @@ enum class WakeEngineType(val label: String) { OFFLINE("Offline (no key)"), PICO
 
 data class Settings(
     val assistantName: String = "Mevora",
-    val replyLanguage: ReplyLanguage = ReplyLanguage.SAME,
+    val replyLanguage: ReplyLanguage = ReplyLanguage.ENGLISH,
     val personality: String = "Short and friendly",
     val enabled: Boolean = true,
     val speechLocale: String = "hi-IN",
@@ -43,8 +43,10 @@ data class Settings(
     val providerOrder: List<String> = Provider.defaultOrder,
     val disabledProviders: Set<String> = emptySet(),
     val allowedApps: Set<String> = UiPolicy.defaultAllowed,
-    /** Floating bubble, and keep listening after each command. */
+    /** Keep listening after each command. */
     val handsFree: Boolean = true,
+    /** The small floating button over other apps. Off until the owner turns it on; it has a cross to close it. */
+    val floatingBubble: Boolean = false,
     /** Screen control in every app except sensitive ones. */
     val controlAll: Boolean = false,
     val dmCap: Int = 20,
@@ -79,7 +81,13 @@ data class Settings(
     /** Off means reduced motion: the glow still follows your voice but flows very slowly. */
     val visualAnimations: Boolean = true,
     val showWords: Boolean = true,
-    val visualTheme: VisualTheme = VisualTheme.AUTO
+    val visualTheme: VisualTheme = VisualTheme.AUTO,
+    /** Realtime voice (Gemini Live): the mic button, bubble and wake word start a live conversation. */
+    val liveDefault: Boolean = true,
+    val liveModel: String = DEFAULT_LIVE_MODEL,
+    val liveVoice: String = "Puck",
+    /** Send a small picture of the screen to the assistant about once a second while live (off until the owner turns it on). */
+    val liveScreenShare: Boolean = false
 ) {
     /** Server mode: every AI and voice request goes through the owner's Render server, which holds all the keys. */
     val serverMode: Boolean get() = proxyUrl.isNotBlank()
@@ -111,6 +119,12 @@ data class Settings(
     }
 }
 
+/** Realtime (Gemini Live API) model. Editable in Settings > Live, because Google renames these. */
+const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+
+/** Voices the Live API offers. */
+val LIVE_VOICES = listOf("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
+
 /** The Aapar Group server that holds the API keys. Only the address is here; each person's token is typed in Settings. */
 const val DEFAULT_SERVER_URL = "https://myassistant-po31.onrender.com"
 
@@ -132,6 +146,7 @@ class SettingsStore(private val context: Context) {
         val disabledProviders = stringSetPreferencesKey("disabled_providers")
         val allowedApps = stringSetPreferencesKey("allowed_apps")
         val handsFree = booleanPreferencesKey("hands_free")
+        val floatingBubble = booleanPreferencesKey("floating_bubble")
         val controlAll = booleanPreferencesKey("control_all")
         val dmCap = intPreferencesKey("dm_cap")
         val followCap = intPreferencesKey("follow_cap")
@@ -156,13 +171,17 @@ class SettingsStore(private val context: Context) {
         val visualAnimations = booleanPreferencesKey("visual_animations")
         val showWords = booleanPreferencesKey("show_words")
         val visualTheme = stringPreferencesKey("visual_theme")
+        val liveDefault = booleanPreferencesKey("live_default")
+        val liveModel = stringPreferencesKey("live_model")
+        val liveVoice = stringPreferencesKey("live_voice")
+        val liveScreenShare = booleanPreferencesKey("live_screen_share")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         val d = Settings()
         Settings(
             assistantName = p[Keys.name]?.takeUnless { it == "Jarvis" } ?: d.assistantName,
-            replyLanguage = ReplyLanguage.entries.firstOrNull { it.name == p[Keys.language] } ?: d.replyLanguage,
+            replyLanguage = d.replyLanguage, // English only
             personality = p[Keys.personality] ?: d.personality,
             enabled = p[Keys.enabled] ?: d.enabled,
             speechLocale = p[Keys.speechLocale] ?: d.speechLocale,
@@ -174,6 +193,7 @@ class SettingsStore(private val context: Context) {
             disabledProviders = p[Keys.disabledProviders] ?: d.disabledProviders,
             allowedApps = p[Keys.allowedApps] ?: d.allowedApps,
             handsFree = p[Keys.handsFree] ?: d.handsFree,
+            floatingBubble = p[Keys.floatingBubble] ?: d.floatingBubble,
             controlAll = p[Keys.controlAll] ?: d.controlAll,
             dmCap = p[Keys.dmCap] ?: d.dmCap,
             followCap = p[Keys.followCap] ?: d.followCap,
@@ -197,7 +217,11 @@ class SettingsStore(private val context: Context) {
             glowIntensity = p[Keys.glowIntensity] ?: d.glowIntensity,
             visualAnimations = p[Keys.visualAnimations] ?: d.visualAnimations,
             showWords = p[Keys.showWords] ?: d.showWords,
-            visualTheme = VisualTheme.entries.firstOrNull { it.name == p[Keys.visualTheme] } ?: d.visualTheme
+            visualTheme = VisualTheme.entries.firstOrNull { it.name == p[Keys.visualTheme] } ?: d.visualTheme,
+            liveDefault = p[Keys.liveDefault] ?: d.liveDefault,
+            liveModel = p[Keys.liveModel] ?: d.liveModel,
+            liveVoice = p[Keys.liveVoice] ?: d.liveVoice,
+            liveScreenShare = p[Keys.liveScreenShare] ?: d.liveScreenShare
         )
     }
 
@@ -216,6 +240,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.disabledProviders] = s.disabledProviders
             p[Keys.allowedApps] = s.allowedApps
             p[Keys.handsFree] = s.handsFree
+            p[Keys.floatingBubble] = s.floatingBubble
             p[Keys.controlAll] = s.controlAll
             p[Keys.dmCap] = s.dmCap
             p[Keys.followCap] = s.followCap
@@ -240,6 +265,10 @@ class SettingsStore(private val context: Context) {
             p[Keys.visualAnimations] = s.visualAnimations
             p[Keys.showWords] = s.showWords
             p[Keys.visualTheme] = s.visualTheme.name
+            p[Keys.liveDefault] = s.liveDefault
+            p[Keys.liveModel] = s.liveModel.trim().ifEmpty { DEFAULT_LIVE_MODEL }
+            p[Keys.liveVoice] = s.liveVoice
+            p[Keys.liveScreenShare] = s.liveScreenShare
         }
     }
 

@@ -334,20 +334,20 @@ private fun lifeTab() = scroll {
 private fun runCommand(raw: String): String {
     val t = raw.lowercase().trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
     fun m(p: String) = Regex(p).matchEntire(t)?.groupValues
-    m("(?:aaj kitna kharch kar sakta hoon|safe to spend)")?.let { return life.safeToSpend().message }
-    m("subscriptions? (?:check karo|batao|audit)")?.let { return life.subscription("", 0.0, false).message }
+    m("(?:aaj kitna kharch kar sakta hoon|safe to spend|how much can i spend(?: today)?|what can i spend today)")?.let { return life.safeToSpend().message }
+    m("(?:subscriptions? (?:check karo|batao|audit)|audit my subscriptions)")?.let { return life.subscription("", 0.0, false).message }
     m("(?:kisse baat karni hai|who should i call)")?.let { return life.person("", 0, false).message }
     m("(.+?) se baat (?:ho gayi|ho gai|kar li)")?.let { return life.person(it[1], 0, true).message }
     m("(?:meri aadatein|my habits)")?.let { return life.habit("", false).message }
     m("habit (.+)")?.let { return life.habit(it[1], false).message }
     m("(.+?) (?:kar liya|kar li|done)")?.let { g -> if (life.list("habit2").any { it.getString("name").equals(g[1], true) }) return life.habit(g[1], true).message }
-    m("(?:meri jeet batao|my wins)")?.let { return life.win("").message }
+    m("(?:meri jeet batao|my wins|show my wins)")?.let { return life.win("").message }
     m("(?:aaj ki jeet|win|meri jeet) (.+)")?.let { return life.win(it[1]).message }
-    m("(?:gratitude jar se ek nikalo|gratitude jar)")?.let { return life.gratitude("").message }
+    m("(?:gratitude jar se ek nikalo|gratitude jar|pull a memory from my gratitude jar)")?.let { return life.gratitude("").message }
     m("(?:gratitude|shukriya) (.+)")?.let { return life.gratitude(it[1]).message }
-    m("(?:mera mood kaisa raha|mood report)")?.let { return life.mood(0).message }
+    m("(?:mera mood kaisa raha|mood report|how was my mood(?: this week)?)")?.let { return life.mood(0).message }
     m("(?:mera )?mood (\\d)")?.let { return life.mood(it[1].toInt()).message }
-    m("(?:neend ka hisaab|sleep debt)")?.let { return life.sleep(0.0).message }
+    m("(?:neend ka hisaab|sleep debt|how is my sleep debt)")?.let { return life.sleep(0.0).message }
     m("(?:main )?(\\d{1,2}(?:\\.\\d)?) (?:ghante|hours?) soya(?: tha)?")?.let { return life.sleep(it[1].toDouble()).message }
     m("(?:meri )?energy (\\d)")?.let { return life.energy(it[1].toInt()).message }
     m("(?:meri )?peak (?:time|hour) batao")?.let { return life.energy(0).message }

@@ -1,44 +1,31 @@
 package com.myassistant.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.material3.TextButton
 import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import com.myassistant.agent.Attachment
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.style.TextAlign
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import com.myassistant.data.Provider
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,56 +43,91 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.myassistant.R
+import com.myassistant.agent.Attachment
+import com.myassistant.data.Provider
+import com.myassistant.device.LifeStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private val suggestions = listOf(
-    Triple("🌤️", "My day at a glance", "Good morning, how is my day?"),
-    Triple("🛒", "Add to shopping list", "Add milk to my shopping list"),
-    Triple("💸", "Track an expense", "I spent 50 rupees on tea"),
-    Triple("✨", "What can you do?", "What can you do?")
-)
+private class Suggestion(val title: String, val hint: String, val command: String)
 
-private val brandBrush = Brush.linearGradient(listOf(Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570)))
+/** Up to four things worth doing right now: what is overdue on you first, then what suits the time of day. */
+private fun suggestionsFor(context: Context): List<Suggestion> {
+    val out = mutableListOf<Suggestion>()
+    runCatching {
+        val life = LifeStore(context.applicationContext)
+        life.peopleOverdue().firstOrNull()?.let {
+            out += Suggestion("Call ${it.getString("name")}", "${life.personLate(it)} days overdue", "Who should I call?")
+        }
+        val waiting = life.list("habit2").count { life.habitStreak(it) > 0 && !life.habitState(it).startsWith("done") }
+        if (waiting > 0) out += Suggestion("Finish your habits", "$waiting waiting today", "My habits")
+        val ripe = life.worryRipe().size
+        if (ripe > 0) out += Suggestion("Check your worries", "$ripe ready to review", "Which of my worries are ready to check?")
+    }
+    when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> out += Suggestion("Plan my day", "Weather, calendar and reminders", "Good morning, how is my day?")
+        in 18..23 -> out += Suggestion("Wrap up the day", "Mood and spending", "How was my mood this week?")
+    }
+    out += Suggestion("What can I spend today?", "From your monthly budget", "How much can I spend today?")
+    out += Suggestion("Add to my shopping list", "Just say what to add", "Add milk to my shopping list")
+    out += Suggestion("What can you do?", "A quick tour", "What can you do?")
+    return out.distinctBy { it.title }.take(4)
+}
 
 private enum class InputMode { MIC, SEND, STOP }
 
@@ -129,13 +151,14 @@ fun HomeScreen(
     val chat = remember(state.entries) { state.entries.reversed() }
     val listState = rememberLazyListState()
 
-    // The Haan / Nahi question is shown by the colourful assistant card (AssistantVisual), on every screen.
+    fun hasMic() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
 
-    fun listen() {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) viewModel.listen() else onPermissions()
-    }
+    fun listen() { if (hasMic()) viewModel.listen() else onPermissions() }
+
+    val liveOn by viewModel.liveActive.collectAsStateWithLifecycle()
+
+    fun goLive() { if (hasMic()) viewModel.startLive() else onPermissions() }
 
     val sentFile by viewModel.sentFile.collectAsStateWithLifecycle()
     val unsent = attachment?.takeIf { it !== sentFile }
@@ -161,26 +184,23 @@ fun HomeScreen(
             .imePadding()
     ) {
         TopBar(
-            name = settings.assistantName,
+            selected = settings.orderedProviders().first(),
+            modelEnabled = !busy,
+            onPick = { p -> viewModel.update { it.select(p) } },
             canClear = chat.isNotEmpty() && !busy,
             onClear = viewModel::clearLog,
             onSettings = onSettings
-        )
-        ModelPicker(
-            selected = settings.orderedProviders().first(),
-            enabled = !busy,
-            onPick = { p -> viewModel.update { it.select(p) } }
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 itemsIndexed(chat) { index, entry ->
                     ChatTurn(
-                        entry, settings.assistantName, animate = index == chat.lastIndex, motion = settings.visualAnimations,
+                        entry, animate = index == chat.lastIndex, motion = settings.visualAnimations,
                         onEdit = { typed = entry.command },
                         onRetry = if (busy) null else ({ viewModel.submit(entry.command) })
                     )
@@ -188,43 +208,19 @@ fun HomeScreen(
                 item { LiveTurn(state) }
                 item { Spacer(Modifier.height(4.dp)) }
             }
-            // After the list, so it sits on top and its buttons get the taps.
+            // After the list, so it sits on top and its rows get the taps.
             if (chat.isEmpty() && !busy) {
                 EmptyState(settings.assistantName, settings.visualAnimations, onPick = { viewModel.submit(it) })
             }
         }
         if (!settings.enabled) {
-            Text(
-                "Mevora is off. Turn it on in Settings.",
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Note("Mevora is off. Turn it on in Settings.", error = false)
         }
-        state.voiceNote?.let {
-            Text(
-                it,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-        attachError?.let {
-            Text(it, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error)
-        }
-        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) { Text("📎 Add file") }
-            if (unsent == null) attachment?.let { file ->
-                Text("Using ${file.name}", Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = viewModel::removeAttachment, enabled = !busy) { Text("Remove") }
-            }
-        }
-        unsent?.let { file ->
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                FileCard(file)
-                TextButton(onClick = viewModel::removeAttachment, enabled = !busy) { Text("✕") }
-            }
+        state.voiceNote?.let { Note(it, error = true) }
+        attachError?.let { Note(it, error = true) }
+        if (liveOn) LiveBar(onEnd = viewModel::stop)
+        attachment?.let { file ->
+            AttachChip(file, using = unsent == null, enabled = !busy, onRemove = viewModel::removeAttachment)
         }
         ChatInput(
             typed = typed,
@@ -235,12 +231,26 @@ fun HomeScreen(
                 else -> InputMode.MIC
             },
             listening = state.status == Status.LISTENING,
+            canAttach = !busy,
+            canLive = !busy && !liveOn,
+            onAttach = { picker.launch(arrayOf("*/*")) },
+            onLive = ::goLive,
             onSend = ::send,
             onMic = ::listen,
             onStop = viewModel::stop,
             motion = settings.visualAnimations
         )
     }
+}
+
+@Composable
+private fun Note(text: String, error: Boolean) {
+    Text(
+        text,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 private fun about(p: Provider) = when (p) {
@@ -250,24 +260,34 @@ private fun about(p: Provider) = when (p) {
     Provider.ULTRA -> "Best for hard questions, photos and PDFs"
 }
 
-/** The current model as a small pill. Tapping it slides up a sheet with every model. */
+/** The model on the left, new chat and settings on the right. Tapping the model opens a sheet with every model. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelPicker(selected: Provider, enabled: Boolean, onPick: (Provider) -> Unit) {
+private fun TopBar(
+    selected: Provider,
+    modelEnabled: Boolean,
+    onPick: (Provider) -> Unit,
+    canClear: Boolean,
+    onClear: () -> Unit,
+    onSettings: () -> Unit
+) {
     var open by remember { mutableStateOf(false) }
     val sheet = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
-    val arrow by animateFloatAsState(if (open) 180f else 0f, label = "arrow")
-    Surface(
-        onClick = { open = true },
-        enabled = enabled,
-        modifier = Modifier.padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer
+    Row(
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(selected.label, style = MaterialTheme.typography.labelLarge)
-            Text("  ▾", modifier = Modifier.graphicsLayer { rotationZ = arrow })
+        TextButton(onClick = { open = true }, enabled = modelEnabled) {
+            Text(selected.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Change model", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onClear, enabled = canClear) {
+            Icon(Icons.Default.Add, contentDescription = "New chat")
+        }
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Default.Settings, contentDescription = "Settings")
         }
     }
     if (!open) return
@@ -282,8 +302,8 @@ private fun ModelPicker(selected: Provider, enabled: Boolean, onPick: (Provider)
                         // Let the sheet slide down before it is removed.
                         scope.launch { sheet.hide() }.invokeOnCompletion { open = false }
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (chosen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (chosen) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -292,117 +312,68 @@ private fun ModelPicker(selected: Provider, enabled: Boolean, onPick: (Provider)
                             Text(about(p), style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (chosen) Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 18.sp)
+                        if (chosen) Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.size(20.dp))
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TopBar(name: String, canClear: Boolean, onClear: () -> Unit, onSettings: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            name,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
-        )
-        IconButton(onClick = onClear, enabled = canClear) {
-            Icon(Icons.Default.Add, contentDescription = "New chat")
-        }
-        IconButton(onClick = onSettings) {
-            Icon(Icons.Default.Settings, contentDescription = "Settings")
         }
     }
 }
 
 @Composable
 private fun EmptyState(name: String, motion: Boolean, onPick: (String) -> Unit) {
+    val context = LocalContext.current
     val greeting = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
         in 5..11 -> "Good morning"
         in 12..16 -> "Good afternoon"
         else -> "Good evening"
     }
+    val suggestions = remember { suggestionsFor(context) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        verticalArrangement = Arrangement.Center
     ) {
-        Spacer(Modifier.height(12.dp))
-        Box(Modifier.popIn(motion)) { Orb() }
-        Spacer(Modifier.height(18.dp))
         Text(
             greeting,
-            modifier = Modifier.popIn(motion, 90),
-            style = MaterialTheme.typography.displaySmall.copy(brush = brandBrush, fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center
+            modifier = Modifier.popIn(motion),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.SemiBold
         )
         Text(
-            "I'm $name. What shall we do today?",
+            "How can $name help?",
+            modifier = Modifier.popIn(motion, 70),
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(24.dp))
-        suggestions.chunked(2).forEachIndexed { row, pair ->
-            Row(Modifier.popIn(motion, 180 + row * 90).fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { (icon, title, command) ->
-                    val touch = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { onPick(command) },
-                        interactionSource = touch,
-                        modifier = Modifier.weight(1f).pressBounce(touch, motion).border(1.dp, brandBrush, RoundedCornerShape(22.dp)),
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(icon, fontSize = 26.sp)
-                            Text(title, style = MaterialTheme.typography.bodyMedium, minLines = 2)
-                        }
-                    }
+        Spacer(Modifier.height(28.dp))
+        suggestions.forEachIndexed { i, item ->
+            val touch = remember { MutableInteractionSource() }
+            Surface(
+                onClick = { onPick(item.command) },
+                interactionSource = touch,
+                modifier = Modifier.popIn(motion, 140 + i * 70).fillMaxWidth().padding(bottom = 10.dp).pressBounce(touch, motion),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(item.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
 
-/** A slowly breathing ball of colour with a soft glow around it. */
 @Composable
-private fun Orb() {
-    val transition = rememberInfiniteTransition(label = "orb")
-    val pulse by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
-        label = "pulse"
-    )
-    val turn by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing)),
-        label = "turn"
-    )
-    Box(Modifier.size(130.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer { scaleX = pulse; scaleY = pulse; alpha = 0.35f }
-                .background(Brush.radialGradient(listOf(Color(0xFF9B72CB), Color.Transparent)), CircleShape)
-        )
-        Box(
-            Modifier.size(78.dp)
-                .graphicsLayer { scaleX = pulse; scaleY = pulse; rotationZ = turn }
-                .background(brandBrush, CircleShape)
-        )
+private fun SmallIcon(painter: androidx.compose.ui.graphics.painter.Painter, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
+        Icon(painter, contentDescription = label, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun ChatTurn(entry: Entry, name: String, animate: Boolean, motion: Boolean, onEdit: () -> Unit, onRetry: (() -> Unit)?) {
+private fun ChatTurn(entry: Entry, animate: Boolean, motion: Boolean, onEdit: () -> Unit, onRetry: (() -> Unit)?) {
     val fresh = remember(entry.at) { motion && animate && System.currentTimeMillis() - entry.at < 3_000 }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         entry.file?.let { SentFile(it) }
@@ -411,11 +382,11 @@ private fun ChatTurn(entry: Entry, name: String, animate: Boolean, motion: Boole
             // Retry only when nothing was done on the phone, so an expense or message is never repeated.
             val safe = entry.actions.all { it.startsWith("AI:") || it.startsWith("web_search") || it.startsWith("weather") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onEdit) { Text("Edit") }
-                if (safe && onRetry != null) TextButton(onClick = onRetry) { Text("Retry") }
+                SmallIcon(rememberVectorPainter(Icons.Default.Edit), "Edit message", onClick = onEdit)
+                if (safe && onRetry != null) SmallIcon(rememberVectorPainter(Icons.Default.Refresh), "Ask again", onClick = onRetry)
             }
         }
-        Box(Modifier.fillMaxWidth().popIn(fresh, 120)) { AssistantText(entry.reply, entry.at, name, animate) }
+        Box(Modifier.fillMaxWidth().popIn(fresh, 120)) { AssistantText(entry.reply, entry.at, animate) }
     }
 }
 
@@ -424,23 +395,52 @@ private fun SentFile(file: Attachment) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { FileCard(file) }
 }
 
+private fun thumbnail(file: Attachment, sample: Int) = file.images.firstOrNull()?.let { url ->
+    val bytes = Base64.decode(url.substringAfter(','), Base64.DEFAULT)
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
+
 /** A picture thumbnail for photos and PDFs, or a name card for other files. */
 @Composable
 private fun FileCard(file: Attachment) {
-    val picture = remember(file) {
-        file.images.firstOrNull()?.let { url ->
-            val bytes = Base64.decode(url.substringAfter(','), Base64.DEFAULT)
-            val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-        }
-    }
+    val picture = remember(file) { thumbnail(file, 4) }
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.widthIn(max = 180.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.widthIn(max = 200.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             picture?.let {
                 Image(it, contentDescription = file.name, modifier = Modifier.size(140.dp).clip(RoundedCornerShape(10.dp)),
                     contentScale = ContentScale.Crop)
             }
-            Text("📄 ${file.name}", maxLines = 2, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(painterResource(R.drawable.ic_file), contentDescription = null, modifier = Modifier.size(16.dp))
+                Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/** The file waiting to be sent, or in use: a small chip with a close button. */
+@Composable
+private fun AttachChip(file: Attachment, using: Boolean, enabled: Boolean, onRemove: () -> Unit) {
+    val picture = remember(file) { thumbnail(file, 8) }
+    Surface(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (picture != null) {
+                Image(picture, contentDescription = null, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+            } else {
+                Icon(painterResource(R.drawable.ic_file), contentDescription = null, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.padding(horizontal = 10.dp).widthIn(max = 220.dp)) {
+                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                if (using) Text("In use for this chat", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onRemove, enabled = enabled) {
+                Icon(Icons.Default.Close, contentDescription = "Remove file", modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -449,23 +449,25 @@ private fun FileCard(file: Attachment) {
 private fun UserBubble(text: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
             modifier = Modifier.widthIn(max = 300.dp)
         ) {
-            Text(
-                text,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.bodyLarge
-            )
+            SelectionContainer {
+                Text(
+                    text,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
         }
     }
 }
 
-/** The reply as plain text next to a small avatar, the way ChatGPT and Gemini show it. The newest one is typed out. */
+/** The reply as plain text, the way ChatGPT shows it. The newest one is typed out. */
 @Composable
-private fun AssistantText(text: String, at: Long, name: String, animate: Boolean) {
+private fun AssistantText(text: String, at: Long, animate: Boolean) {
     val typeIt = remember(text) { animate && System.currentTimeMillis() - at < 3_000 }
     var shown by remember(text) { mutableIntStateOf(if (typeIt) 0 else text.length) }
     LaunchedEffect(text) {
@@ -476,16 +478,13 @@ private fun AssistantText(text: String, at: Long, name: String, animate: Boolean
             }
         }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Avatar(name)
-        Column(Modifier.weight(1f)) {
-            SelectionContainer {
-                RichReply(text.take(shown))
-            }
-            if (shown >= text.length) {
-                SaveCodeButtons(text)
-                ReplyButtons(text)
-            }
+    Column(Modifier.fillMaxWidth()) {
+        SelectionContainer {
+            RichReply(text.take(shown))
+        }
+        if (shown >= text.length) {
+            SaveCodeButtons(text)
+            ReplyButtons(text)
         }
     }
 }
@@ -533,35 +532,28 @@ private fun RichReply(text: String) {
     }
 }
 
-/** Copy or share a reply with one tap. */
+/** Copy or share a reply with one tap. The copy icon turns into a tick for a moment. */
 @Composable
 private fun ReplyButtons(reply: String) {
     val context = LocalContext.current
-    Row {
-        TextButton(onClick = {
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    Row(Modifier.padding(top = 2.dp)) {
+        SmallIcon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy), if (copied) "Copied" else "Copy reply") {
             context.getSystemService(android.content.ClipboardManager::class.java)
                 .setPrimaryClip(android.content.ClipData.newPlainText("Mevora", reply))
-        }) { Text("Copy") }
-        TextButton(onClick = {
+            copied = true
+        }
+        SmallIcon(painterResource(R.drawable.ic_share), "Share reply") {
             val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(android.content.Intent.EXTRA_TEXT, reply)
             context.startActivity(android.content.Intent.createChooser(send, "Share"))
-        }) { Text("Share") }
-    }
-}
-
-@Composable
-private fun Avatar(name: String) {
-    Box(
-        Modifier.size(28.dp).clip(CircleShape).background(brandBrush),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            name.trim().take(1).uppercase().ifEmpty { "J" },
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
+        }
     }
 }
 
@@ -573,14 +565,9 @@ private fun LiveTurn(state: HomeState) {
         state.file?.let { SentFile(it) }
         if (state.partial.isNotEmpty()) UserBubble(state.partial)
         state.question?.let {
-            Text(
-                it,
-                modifier = Modifier.padding(start = 40.dp),
-                style = MaterialTheme.typography.bodyLarge
-            )
+            Text(it, style = MaterialTheme.typography.bodyLarge)
         }
         Row(
-            Modifier.padding(start = 40.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -588,8 +575,24 @@ private fun LiveTurn(state: HomeState) {
             Text(
                 state.status.label,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/** Shown only while a live conversation is running. */
+@Composable
+private fun LiveBar(onEnd: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            PulseDot()
+            Text("Live conversation", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onEnd) { Text("End") }
         }
     }
 }
@@ -607,7 +610,7 @@ private fun PulseDot() {
         Modifier
             .size(10.dp)
             .graphicsLayer { alpha = dotAlpha }
-            .background(MaterialTheme.colorScheme.primary, CircleShape)
+            .background(MaterialTheme.colorScheme.onSurface, CircleShape)
     )
 }
 
@@ -626,7 +629,7 @@ private fun TypingDots() {
                 Modifier
                     .size(8.dp)
                     .graphicsLayer { alpha = dotAlpha }
-                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface, CircleShape)
             )
         }
     }
@@ -650,7 +653,7 @@ private fun PulseRing() {
                 scaleY = s
                 alpha = 1f - progress
             }
-            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+            .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
     )
 }
 
@@ -660,6 +663,10 @@ private fun ChatInput(
     onTyped: (String) -> Unit,
     mode: InputMode,
     listening: Boolean,
+    canAttach: Boolean,
+    canLive: Boolean,
+    onAttach: () -> Unit,
+    onLive: () -> Unit,
     onSend: () -> Unit,
     onMic: () -> Unit,
     onStop: () -> Unit,
@@ -670,12 +677,15 @@ private fun ChatInput(
         shape = RoundedCornerShape(30.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        Row(Modifier.padding(start = 6.dp, end = 7.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 4.dp, end = 7.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onAttach, enabled = canAttach) {
+                Icon(painterResource(R.drawable.ic_attach), contentDescription = "Attach a file", modifier = Modifier.size(22.dp))
+            }
             TextField(
                 value = typed,
                 onValueChange = onTyped,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Ask or say anything") },
+                placeholder = { Text("Message") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
@@ -690,30 +700,29 @@ private fun ChatInput(
                     errorIndicatorColor = Color.Transparent
                 )
             )
+            if (mode == InputMode.MIC && canLive) {
+                IconButton(onClick = onLive) {
+                    Icon(painterResource(R.drawable.ic_wave), contentDescription = "Start a live conversation", modifier = Modifier.size(22.dp))
+                }
+            }
             Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
                 if (listening) PulseRing()
                 AnimatedContent(
                     targetState = mode,
                     transitionSpec = {
-                        if (motion) (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.5f)) togetherWith
-                            (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.5f))
+                        if (motion) (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.6f)) togetherWith
+                            (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.6f))
                         else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                     },
                     label = "action"
                 ) { m ->
                     val touch = remember { MutableInteractionSource() }
-                    val container = when (m) {
-                        InputMode.MIC -> MaterialTheme.colorScheme.primaryContainer
-                        InputMode.SEND -> MaterialTheme.colorScheme.primary
-                        InputMode.STOP -> MaterialTheme.colorScheme.onSurface
-                    }
                     Box(
                         Modifier
-                            .size(44.dp)
-                            .breathe(motion && m == InputMode.MIC)
+                            .size(42.dp)
                             .pressBounce(touch, motion)
                             .clip(CircleShape)
-                            .background(container)
+                            .background(MaterialTheme.colorScheme.onSurface)
                             .clickable(
                                 interactionSource = touch,
                                 indication = androidx.compose.material3.ripple(),
@@ -725,23 +734,24 @@ private fun ChatInput(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
+                        val on = MaterialTheme.colorScheme.surface
                         when (m) {
                             InputMode.MIC -> Icon(
                                 painterResource(R.drawable.ic_mic),
                                 contentDescription = "Speak",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(24.dp)
+                                tint = on,
+                                modifier = Modifier.size(22.dp)
                             )
                             InputMode.SEND -> Icon(
                                 Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Bhejo",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(22.dp)
+                                contentDescription = "Send",
+                                tint = on,
+                                modifier = Modifier.size(20.dp)
                             )
                             InputMode.STOP -> Box(
                                 Modifier
                                     .size(14.dp)
-                                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp))
+                                    .background(on, RoundedCornerShape(3.dp))
                             )
                         }
                     }

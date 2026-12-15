@@ -67,8 +67,8 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         addView(stop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             .apply { marginStart = dp(10) })
     }
-    private val yes = pill("Yes", Color.rgb(34, 197, 94)) { visual.answerYes() }
-    private val no = pill("No", Color.rgb(244, 63, 94)) { visual.answerNo() }
+    private val yes = pill("Yes", Color.rgb(38, 38, 38)) { visual.answerYes() }
+    private val no = pill("No", Color.rgb(96, 96, 96)) { visual.answerNo() }
     private val buttons = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -102,10 +102,10 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
     /** The frosted glass: a translucent tint, a soft light sheen on top and a thin bright rim. */
     private fun glass(dark: Boolean): Drawable {
         val radius = 34f * d
-        val top = if (dark) Color.argb(if (blurOn) 0x74 else 0xE0, 0x32, 0x36, 0x4E)
+        val top = if (dark) Color.argb(if (blurOn) 0x74 else 0xE0, 0x30, 0x30, 0x30)
         else Color.argb(if (blurOn) 0xA6 else 0xF0, 0xFF, 0xFF, 0xFF)
-        val bottom = if (dark) Color.argb(if (blurOn) 0x5C else 0xEA, 0x14, 0x16, 0x26)
-        else Color.argb(if (blurOn) 0x88 else 0xF4, 0xEE, 0xF1, 0xFF)
+        val bottom = if (dark) Color.argb(if (blurOn) 0x5C else 0xEA, 0x14, 0x14, 0x14)
+        else Color.argb(if (blurOn) 0x88 else 0xF4, 0xEE, 0xEE, 0xEE)
         val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
             cornerRadius = radius
             setStroke(
@@ -185,7 +185,7 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         val words = when {
             q != null -> q
             !visual.showWords -> ""
-            state == VisualState.LISTENING && visual.text.isEmpty() -> "Boliye…"
+            state == VisualState.LISTENING && visual.text.isEmpty() -> "Listening…"
             else -> visual.text
         }
         body.text = words
@@ -237,38 +237,14 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
     }
 }
 
-/** The small glowing orb on the left of the bar. It breathes while thinking and swells with your voice. */
+/** A plain white dot on the left of the card. It swells a little with your voice. */
 private class OrbView(context: Context, private val visual: AssistantVisual) : View(context) {
-    private val colors = intArrayOf(
-        Color.rgb(54, 128, 255), Color.rgb(255, 64, 88), Color.rgb(255, 204, 20),
-        Color.rgb(36, 224, 126), Color.rgb(176, 84, 255), Color.rgb(255, 82, 205), Color.rgb(54, 128, 255)
-    )
-    private val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val spin = Matrix()
-    private var sweep: SweepGradient? = null
-    private var glow: RadialGradient? = null
-    private var shine: RadialGradient? = null
-    private var level = 0f
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        val cx = w / 2f
-        val cy = h / 2f
-        val r = minOf(w, h) / 2f
-        sweep = SweepGradient(cx, cy, colors, null)
-        glow = RadialGradient(
-            cx, cy, r,
-            intArrayOf(Color.argb(150, 176, 84, 255), Color.argb(70, 54, 128, 255), Color.argb(0, 54, 128, 255)),
-            floatArrayOf(0.45f, 0.75f, 1f), Shader.TileMode.CLAMP
-        )
-        shine = RadialGradient(
-            cx - r * 0.18f, cy - r * 0.26f, r * 0.55f,
-            intArrayOf(Color.argb(190, 255, 255, 255), Color.argb(0, 255, 255, 255)),
-            null, Shader.TileMode.CLAMP
-        )
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(90, 255, 255, 255)
+        style = Paint.Style.STROKE
     }
+    private var level = 0f
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
@@ -276,9 +252,6 @@ private class OrbView(context: Context, private val visual: AssistantVisual) : V
     }
 
     override fun onDraw(canvas: Canvas) {
-        val sw = sweep ?: return
-        val gl = glow ?: return
-        val sh = shine ?: return
         val cx = width / 2f
         val cy = height / 2f
         val r = minOf(width, height) / 2f
@@ -290,13 +263,9 @@ private class OrbView(context: Context, private val visual: AssistantVisual) : V
             else -> 0f
         }
         level += (target - level) * 0.25f
-        val core = r * (0.50f + 0.10f * sin(t * 3f) + 0.22f * level)
-
-        canvas.drawCircle(cx, cy, r, glowPaint.apply { shader = gl })
-        spin.setRotate(t * (if (st == VisualState.THINKING) 300f else 110f), cx, cy)
-        sw.setLocalMatrix(spin)
-        canvas.drawCircle(cx, cy, core, sweepPaint.apply { shader = sw })
-        canvas.drawCircle(cx, cy, core, shinePaint.apply { shader = sh })
+        ringPaint.strokeWidth = r * 0.08f
+        canvas.drawCircle(cx, cy, r * (0.62f + 0.3f * level), ringPaint)
+        canvas.drawCircle(cx, cy, r * (0.34f + 0.16f * level), dotPaint)
         postInvalidateOnAnimation()
     }
 }

@@ -1,7 +1,9 @@
 package com.myassistant.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -11,14 +13,15 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.myassistant.data.Lang
 import com.myassistant.device.DailyStore
@@ -27,27 +30,30 @@ import com.myassistant.device.MoreTools
 import com.myassistant.device.SmartTools
 import com.myassistant.device.SpecialStore
 
-/** The home screen with its bottom tabs: Chat, Today, Tools, Special, Mind and Life. */
+/** The home screen with its bottom tabs: Chat, Today, Tools, Mind and Life. */
 @Composable
 fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermissions: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val tabs = listOf("Chat" to Icons.Filled.Home, "Today" to Icons.Filled.DateRange, "Tools" to Icons.Filled.Build, "Special" to Icons.Filled.Star, "Mind" to Icons.Filled.Favorite, "Life" to Icons.Filled.Person)
+    val tabs = listOf("Chat" to Icons.Filled.Home, "Today" to Icons.Filled.DateRange, "Tools" to Icons.Filled.Build, "Mind" to Icons.Filled.Favorite, "Life" to Icons.Filled.Person)
     BackHandler(enabled = tab != 0) { tab = 0 }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))) {
             when (tab) {
                 0 -> HomeScreen(viewModel, onSettings = onSettings, onPermissions = onPermissions)
-                1 -> Page("Today") { TodayTab() }
+                1 -> Page("Today") { TodayTab { viewModel.submit(it); tab = 0 } }
                 2 -> Page("Tools") { ToolsTab { viewModel.submit(it); tab = 0 } }
-                3 -> Page("Special") { SpecialTab() }
-                4 -> Page("Mind") { MindTab() }
+                3 -> Page("Mind") { MindTab() }
                 else -> Page("Life") { LifeTab() }
             }
         }
-        if (!keyboard) NavigationBar {
+        if (!keyboard) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             tabs.forEachIndexed { i, (name, icon) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(name, maxLines = 1) }, alwaysShowLabel = true)
+                NavigationBarItem(
+                    selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) },
+                    label = { Text(name, maxLines = 1) }, alwaysShowLabel = true,
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                )
             }
         }
     }
@@ -56,67 +62,111 @@ fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermission
 @Composable
 internal fun Page(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
+        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         content()
     }
 }
 
 @Composable
 internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth().popIn(true)) {
+    Card(
+        Modifier.fillMaxWidth().popIn(true),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = RoundedCornerShape(18.dp)
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             content()
         }
     }
 }
 
+/** What needs you first, then the rest of the day. Cards with nothing to say are left out. */
 @Composable
-private fun TodayTab() {
+private fun TodayTab(ask: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
-    val cards = remember {
+    val data = remember {
         val smart = SmartTools(context)
         val more = MoreTools(context, smart)
         val special = SpecialStore(context)
         val life = LifeStore(context)
         val late = life.peopleOverdue().joinToString("\n") { life.personLine(it) }
         val worries = life.worryRipe().joinToString("\n") { it.second.getString("text") }
-        val habits = life.list("habit2").joinToString("\n") { "${it.getString("name")}: ${life.habitState(it)}" }
+        val habits = life.list("habit2").filter { !life.habitState(it).startsWith("done") }
+            .joinToString("\n") { "${it.getString("name")}: ${life.habitState(it)}" }
         val promises = special.list("promise").filter { special.due(it) }.joinToString("\n") { it.getString("text") }
-        listOf(
+        // First: things that need you. The command is what a tap on the card asks.
+        val attention = listOf(
+            Triple("Keep in touch", late, "Who should I call?"),
+            Triple("Habits waiting", habits, "My habits"),
+            Triple("Worries ready to check", worries, "Which of my worries are ready to check?"),
+            Triple("Promises due", promises, "What promises are due?")
+        ).filter { it.second.isNotBlank() }
+        val day = listOf(
+            "Spending" to life.safeToSpend().message,
             "Classes" to more.timetable("today", "").message,
             "Bills" to smart.bills().message,
             "Important dates" to DailyStore(context).upcomingDates().message,
             "Warranty" to more.warranty("", "").message,
-            "Focus" to smart.focus("today").message,
-            "Promises due" to promises.ifEmpty { "Nothing due." },
-            "Keep in touch" to late.ifEmpty { "You are in touch with everyone." },
-            "Worries ready to check" to worries.ifEmpty { "None." },
-            "Habits (never miss twice)" to habits.ifEmpty { "No habits yet." }
+            "Sleep" to life.sleepReport(),
+            "Mood" to life.moodInsight()
         )
+        attention to day
     }
-    cards.forEach { (title, text) -> Section(title) { Text(Lang.roman(text)) } }
+    val (attention, day) = data
+    val greeting = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        else -> "Good evening"
+    }
+    Text(
+        if (attention.isEmpty()) "$greeting. Nothing needs you right now." else "$greeting. ${attention.size} thing${if (attention.size == 1) "" else "s"} need you.",
+        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    attention.forEach { (title, text, command) ->
+        Section(title) {
+            Text(Lang.roman(text))
+            TextButton(onClick = { ask(command) }, contentPadding = PaddingValues(0.dp)) { Text("Ask Mevora about this") }
+        }
+    }
+    day.forEach { (title, text) -> Section(title) { Text(Lang.roman(text)) } }
 }
 
 @Composable
 private fun ToolsTab(run: (String) -> Unit) {
-    val tools = listOf(
-        "Today summary" to "aaj ka haal", "Bills" to "bills batao", "Where did I park?" to "where did i park",
-        "Strong password" to "password banao", "Start focus" to "focus start", "Stop focus" to "focus stop",
-        "Scores" to "score batao", "Riddle" to "paheli pucho", "Maths quiz" to "maths quiz",
-        "Number game" to "number guess game", "Tambola number" to "next number", "Truth" to "truth",
-        "Dare" to "dare", "Flashcard quiz" to "quiz me", "Motivate me" to "motivate karo", "Torch SOS" to "sos chalao",
-        "Safe to spend" to "aaj kitna kharch kar sakta hoon", "Subscription audit" to "subscriptions check karo",
-        "Keep in touch" to "kisse baat karni hai", "My habits" to "meri aadatein", "My wins" to "meri jeet batao",
-        "Gratitude" to "gratitude jar se ek nikalo", "Mood report" to "mera mood kaisa raha", "Sleep debt" to "neend ka hisaab"
+    val groups = listOf(
+        "Day" to listOf(
+            "Summarise my day" to "Summarise my day", "Show my bills" to "Show my bills", "Where did I park?" to "Where did I park?",
+            "Make a strong password" to "Make a strong password", "Start focus mode" to "Start focus mode", "Stop focus mode" to "Stop focus mode"
+        ),
+        "Money and people" to listOf(
+            "What can I spend today?" to "How much can I spend today?", "Audit my subscriptions" to "Audit my subscriptions",
+            "Who should I call?" to "Who should I call?", "My habits" to "My habits", "My wins" to "My wins"
+        ),
+        "Mind" to listOf(
+            "Pull a gratitude memory" to "Pull a memory from my gratitude jar", "Mood report" to "How was my mood this week?",
+            "Sleep debt" to "How is my sleep debt?", "Motivate me" to "Motivate me"
+        ),
+        "Games" to listOf(
+            "Scoreboard" to "Show the scoreboard", "Riddle" to "Ask me a riddle", "Maths quiz" to "Start a maths quiz",
+            "Number game" to "Play the number guessing game", "Tambola number" to "Next tambola number", "Truth" to "Truth",
+            "Dare" to "Dare", "Flashcard quiz" to "Quiz me with my flashcards", "Torch SOS" to "Start the SOS torch"
+        )
     )
-    tools.chunked(2).forEach { pair ->
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pair.forEach { (title, command) ->
-                FilledTonalButton(onClick = { run(command) }, modifier = Modifier.weight(1f).height(64.dp)) { Text(title) }
+    groups.forEach { (group, items) ->
+        Text(group, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        items.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (title, command) ->
+                    OutlinedButton(onClick = { run(command) }, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(14.dp)) {
+                        Text(title, maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -130,14 +180,15 @@ internal fun Field(value: String, label: String, number: Boolean = false, onChan
     )
 }
 
+/** The Special features, shown inside the Life tab. [only] picks which: price, capsule, promise, decision. */
 @Composable
-private fun SpecialTab() {
+internal fun SpecialSections(only: Set<String>) {
     val context = LocalContext.current.applicationContext
     val store = remember { SpecialStore(context) }
     var version by remember { mutableIntStateOf(0) }
 
     // 1. A price shown as hours of your own work.
-    Section("Price in work hours") {
+    if ("price" in only) Section("Price in work hours") {
         var price by remember { mutableStateOf("") }
         var hourly by remember { mutableStateOf(if (store.hourly > 0) store.hourly.toLong().toString() else "") }
         Field(hourly, "What you earn per hour (Rs)", true) { hourly = it; store.hourly = it.toDoubleOrNull() ?: 0.0 }
@@ -153,7 +204,7 @@ private fun SpecialTab() {
         Triple("promise", "Promise tracker", "What did you promise, and to whom?"),
         Triple("decision", "Decision journal", "What did you decide, and what do you expect?")
     )
-    kinds.forEach { (kind, title, hint) ->
+    kinds.filter { it.first in only }.forEach { (kind, title, hint) ->
         Section(title) {
             var text by remember { mutableStateOf("") }
             var days by remember { mutableStateOf("") }

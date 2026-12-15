@@ -6,6 +6,7 @@
 //   POST /openai/groq/chat/completions        -> Groq
 //   POST /openai/openrouter/chat/completions  -> OpenRouter
 //   ANY  /elevenlabs/v1/...                   -> ElevenLabs (voice clone, text-to-speech; audio is streamed)
+//   WS   /live                                -> Gemini Live API (realtime voice, screen pictures). Needs Node 22+
 //   GET  /status                              -> (owner) how many keys each provider has and which are resting
 //   GET  /me                                  -> the caller's name, daily limit and what is left
 //   POST /admin/users                         -> (owner) make a personal token for one user
@@ -572,6 +573,11 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) send(res, 500, { error: { message: 'Server error' } });
     else res.destroy();
   }
+});
+
+// Realtime voice: WebSocket relay to the Gemini Live API (see live.js). Needs Node 22+.
+require('./live').attachLive(server, {
+  identify, charge, pool: pools.gemini, failedTooOften, noteFail, limited,
 });
 
 server.listen(PORT, () => console.log(`Server listening on ${PORT}`));

@@ -46,7 +46,7 @@ class LifeStore(context: Context) {
 
     // ---------- 1. Mood weather ----------
 
-    fun moodIcon(v: Int) = listOf("", "🌧️", "☁️", "🌤️", "☀️", "🌈").getOrElse(v) { "" }
+    fun moodIcon(v: Int) = listOf("", "Stormy", "Cloudy", "Okay", "Good", "Great").getOrElse(v) { "" }
 
     /** score 0 only reads the insight. */
     @Synchronized
@@ -64,7 +64,7 @@ class LifeStore(context: Context) {
         if (all.isEmpty()) return Lang.pick("अभी कोई मूड दर्ज नहीं।", "No mood logged yet.")
         val week = all.filter { dateOf(it).isAfter(today().minusDays(7)) }.map { it.getInt("v") }
         val avg = if (week.isEmpty()) 0.0 else week.average()
-        var text = "Last 7 days: ${moodIcon(avg.toInt().coerceIn(1, 5))} average ${money(Math.round(avg * 10) / 10.0)} of 5."
+        var text = "Last 7 days: ${moodIcon(Math.round(avg).toInt().coerceIn(1, 5))}, average ${money(Math.round(avg * 10) / 10.0)} of 5."
         if (all.size >= 7) {
             val byDay = all.groupBy { dateOf(it).dayOfWeek }.mapValues { e -> e.value.map { it.getInt("v") }.average() }
             val best = byDay.maxByOrNull { it.value }

@@ -7,6 +7,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
 import com.myassistant.assist.AssistOverlayActivity
 import com.myassistant.wake.WakeService
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +52,7 @@ class AssistantAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         app.overlayHost.sync()
-        scope.launch { app.settings.settings.collect { showBubble(it.handsFree) } }
+        scope.launch { app.settings.settings.collect { showBubble(it.floatingBubble) } }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -65,7 +68,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
         if (bubble != null) return
         val density = resources.displayMetrics.density
-        val size = (52 * density).toInt()
+        val size = (60 * density).toInt()
         val params = WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
@@ -73,19 +76,42 @@ class AssistantAccessibilityService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.START
             y = (180 * density).toInt()
         }
-        val view = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF4285F4.toInt(), 0xFF9B59F5.toInt(), 0xFFFF6BB5.toInt())
-            ).apply { shape = GradientDrawable.OVAL }
-            alpha = 0.9f
+        // A plain dark button with a mic, and a small cross in the corner that closes it.
+        val view = FrameLayout(this)
+        val button = ImageView(this).apply {
+            setImageResource(com.myassistant.R.drawable.ic_mic)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = (13 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF1C1C1C.toInt())
+                setStroke((1.5f * density).toInt(), 0x66FFFFFF)
+            }
+            alpha = 0.95f
             contentDescription = "Mevora"
         }
+        val buttonSize = (48 * density).toInt()
+        view.addView(button, FrameLayout.LayoutParams(buttonSize, buttonSize, Gravity.BOTTOM or Gravity.START))
+        val cross = TextView(this).apply {
+            text = "\u00D7"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF111111.toInt())
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFFFFFF.toInt()) }
+            contentDescription = "Close the floating button"
+            setOnClickListener {
+                scope.launch { app.settings.update { it.copy(floatingBubble = false) } }
+            }
+        }
+        val crossSize = (22 * density).toInt()
+        view.addView(cross, FrameLayout.LayoutParams(crossSize, crossSize, Gravity.TOP or Gravity.END))
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
         var dragged = false
-        view.setOnTouchListener { v, e ->
+        button.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; dragged = false
@@ -97,7 +123,7 @@ class AssistantAccessibilityService : AccessibilityService() {
                     if (dragged) {
                         params.x = startX + dx.toInt()
                         params.y = startY + dy.toInt()
-                        runCatching { wm.updateViewLayout(v, params) }
+                        runCatching { wm.updateViewLayout(view, params) }
                     }
                 }
                 MotionEvent.ACTION_UP -> if (!dragged) {
@@ -171,6 +197,52 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun hideOverlay() {
         app.visual.setStatusLine("")
         app.visual.setStopChip(false)
+    }
+
+    /** Package of the window the owner is looking at now, or null when it cannot be told. */
+    fun frontPackage(): String? = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+
+    private var lastShot = 0L
+
+    /**
+     * A small JPEG of what is on the screen now (Android 11+), for the realtime assistant. The longest side is
+     * [maxSide] pixels. Returns null when the phone refuses (too soon after the last one, protected screen, old Android).
+     * The caller decides whether the app in front may be shown at all.
+     */
+    suspend fun screenshotJpeg(maxSide: Int = 768, quality: Int = 60): ByteArray? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return null
+        // Android allows about one screenshot a second.
+        val wait = 1_000L - (System.currentTimeMillis() - lastShot)
+        if (wait > 0) kotlinx.coroutines.delay(wait)
+        lastShot = System.currentTimeMillis()
+        val shot: android.accessibilityservice.AccessibilityService.ScreenshotResult = suspendCancellableCoroutine { cont ->
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    if (cont.isActive) cont.resume(screenshot) else screenshot.hardwareBuffer.close()
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    if (cont.isActive) cont.resumeWith(Result.failure(IllegalStateException("screenshot error $errorCode")))
+                }
+            })
+        }
+        return try {
+            val hardware = android.graphics.Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace) ?: return null
+            val soft = hardware.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            hardware.recycle()
+            val scale = maxSide.toFloat() / maxOf(soft.width, soft.height)
+            val small = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+                soft, (soft.width * scale).toInt().coerceAtLeast(1), (soft.height * scale).toInt().coerceAtLeast(1), true
+            ).also { if (it !== soft) soft.recycle() } else soft
+            val out = java.io.ByteArrayOutputStream()
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+            small.recycle()
+            out.toByteArray()
+        } catch (e: Exception) {
+            null
+        } finally {
+            shot.hardwareBuffer.close()
+        }
     }
 
     suspend fun gesture(path: Path, durationMs: Long): Boolean = suspendCancellableCoroutine { cont ->

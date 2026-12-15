@@ -195,7 +195,7 @@ object VoskModel {
             var entry = stream.nextEntry
             while (entry != null) {
                 val target = File(into, entry.name)
-                if (!target.canonicalPath.startsWith(root)) throw SecurityException("Galat zip file")
+                if (!target.canonicalPath.startsWith(root)) throw SecurityException("Invalid zip file")
                 if (entry.isDirectory) {
                     target.mkdirs()
                 } else {

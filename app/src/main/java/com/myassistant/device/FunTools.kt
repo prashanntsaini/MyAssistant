@@ -60,36 +60,36 @@ class FunTools(context: Context) {
         val a = Random.nextInt(6, 30)
         val b = Random.nextInt(3, 13)
         put("maths", (a * b).toString())
-        return ok("$a गुणा $b कितना? बोलो: जवाब, फिर नंबर", "What is $a times $b? Say: jawab, then the number")
+        return ok("$a गुणा $b कितना? बोलो: जवाब, फिर नंबर", "What is $a times $b? Say: answer, then the number")
     }
 
     private val riddles = listOf(
-        "सुई तीन, पैर एक भी नहीं, फिर भी चलती रहती हूँ।" to "घड़ी",
-        "जितना मुझमें से निकालो, उतना बड़ा हो जाता हूँ।" to "गड्ढा",
-        "दाँत बहुत हैं पर खाना नहीं खाती, बाल सँवारती हूँ।" to "कंघी",
-        "बिना पंख उड़ता हूँ, बिना आँख रोता हूँ।" to "बादल",
-        "मेरे पास चाबियाँ बहुत हैं, पर कोई ताला नहीं खोलतीं।" to "keyboard",
-        "धूप में साथ चलती हूँ, अँधेरे में गायब हो जाती हूँ।" to "परछाईं",
-        "पानी पीते ही मर जाती हूँ।" to "आग"
+        "I have hands but cannot clap. What am I?" to "A clock",
+        "The more you take from me, the bigger I get. What am I?" to "A hole",
+        "I have many teeth but I never eat. What am I?" to "A comb",
+        "I fly without wings and cry without eyes. What am I?" to "A cloud",
+        "I have lots of keys but I open no lock. What am I?" to "A keyboard",
+        "I follow you in the sun and vanish in the dark. What am I?" to "Your shadow",
+        "I die the moment I drink water. What am I?" to "Fire"
     )
 
     fun riddle(reveal: Boolean): ActionResult {
         if (reveal) {
             val i = get("riddle").toIntOrNull() ?: return bad("पहले पहेली पूछो।", "Ask for a riddle first.")
-            return ok("जवाब: ${riddles[i].second}")
+            return ok("Answer: ${riddles[i].second}")
         }
         val i = Random.nextInt(riddles.size)
         put("riddle", i.toString())
-        return ok("पहेली: ${riddles[i].first}")
+        return ok("Riddle: ${riddles[i].first}")
     }
 
     fun truthOrDare(type: String): ActionResult {
         val list = if (type.trim().lowercase() == "dare") listOf(
-            "अगले एक मिनट तक गाकर बात करो।", "किसी जानवर की आवाज़ निकालो।", "दस बार उठक-बैठक के बिना हँसी रोक कर दिखाओ।",
-            "बिना हँसे अपनी सबसे अजीब शक्ल बनाओ।", "कमरे में किसी की सच्ची तारीफ़ करो।")
+            "Talk in a sing-song voice for the next minute.", "Make the sound of any animal.", "Do ten squats without laughing.",
+            "Make your weirdest face without smiling.", "Say something sincere and kind to someone in the room.")
         else listOf(
-            "तुम्हारी सबसे मज़ेदार गलती क्या थी?", "बचपन में किस चीज़ से डर लगता था?", "कौन सा गाना छुप कर सुनते हो?",
-            "आख़िरी बार झूठा बहाना कब बनाया?", "अगर एक दिन के लिए कुछ भी बन सको, तो क्या बनोगे?")
+            "What was your funniest mistake?", "What were you afraid of as a child?", "Which song do you secretly listen to?",
+            "When did you last make up an excuse?", "If you could be anything for a day, what would you be?")
         return ok(list.random())
     }
 
@@ -133,10 +133,10 @@ class FunTools(context: Context) {
     }
 
     fun motivation() = ok(listOf(
-        "आज का छोटा कदम कल की बड़ी जीत बनेगा।", "धीरे चलो, पर रुको मत।", "जो मुश्किल लग रहा है, उसका पहला पाँच मिनट शुरू करो।",
-        "कल से बेहतर होना ही काफ़ी है।", "गलती का मतलब है कि तुम कोशिश कर रहे हो।").random())
+        "A small step today becomes a big win tomorrow.", "Go slowly, but do not stop.", "Start with just the first five minutes of the hard thing.",
+        "Being better than yesterday is enough.", "A mistake means you are trying.").random())
 
     fun twister() = ok(listOf(
-        "कच्चा पापड़, पक्का पापड़।", "चंदू के चाचा ने चंदू की चाची को चाँदनी चौक में चटनी चटाई।",
-        "पीतल के पतीले में पपीता पीला पीला।", "खड़क सिंह के खड़कने से खड़कती हैं खिड़कियाँ।").random())
+        "She sells seashells by the seashore.", "Peter Piper picked a peck of pickled peppers.",
+        "How much wood would a woodchuck chuck if a woodchuck could chuck wood?", "Red lorry, yellow lorry, red lorry, yellow lorry.").random())
 }

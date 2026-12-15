@@ -7,7 +7,8 @@ object Lang {
     private val hinglish = Regex("[\u0900-\u097F]|\\b(kya|hai|hain|karo|kar|kholo|batao|bolo|mujhe|mera|meri|kaise|kaisa|kab|kahan|kyun|nahi|lagao|bhejo|sunao|chalao|aaj|kal)\\b", RegexOption.IGNORE_CASE)
 
     fun detect(command: String, setting: ReplyLanguage) {
-        hindi = setting == ReplyLanguage.HINDI || (setting == ReplyLanguage.SAME && hinglish.containsMatchIn(command))
+        // The app speaks and writes English only. Hindi commands are still understood.
+        hindi = false
     }
 
     fun pick(hi: String, en: String) = if (hindi) hi else en

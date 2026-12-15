@@ -1,6 +1,8 @@
 # My Assistant server (Render): all API keys live here, none on the phone
 
-No dependencies, Node 18+. The app talks only to this server with one token (APP_TOKEN). The server adds the real key.
+**Realtime voice (new):** `wss://YOUR-NAME.onrender.com/live` relays the phone to the Gemini Live API using your Gemini key pool (key switching on connect, daily limits apply: one request when a session opens and `LIVE_COST_PER_MINUTE` (default 1) per minute). Needs **Node 22+** (set `NODE_VERSION=22` in Render; `render.yaml` does it). Optional variables: `LIVE_MAX_SECONDS` (default 900), `LIVE_COST_PER_MINUTE`, `LIVE_MAX_MESSAGE_BYTES`, `LIVE_UPSTREAM_URL`. Check it with `node test-live.js`.
+
+No dependencies. Node 22+ (needed for realtime voice; everything else also runs on 18). The app talks only to this server with one token (APP_TOKEN). The server adds the real key.
 
 ## Deploy on Render
 1. Repo has `render.yaml` and the `proxy` folder at the top level.

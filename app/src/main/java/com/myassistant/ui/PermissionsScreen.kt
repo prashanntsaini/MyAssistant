@@ -119,7 +119,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             Text("Android requires the special access items below to be turned on one by one.")
             groups.forEachIndexed { index, group ->
                 val granted = remember(refresh) { group.permissions.all { context.hasPermission(it) } }
-                Step("${index + 1}. ${group.title} " + if (granted) "✓" else "✗", group.why) {
+                Step("${index + 1}. ${group.title} " + if (granted) "(on)" else "(off)", group.why) {
                     if (!granted) {
                         Button(onClick = { request.launch(group.permissions.toTypedArray()) }) { Text("Allow") }
                         OutlinedButton(onClick = { openAppSettings() }) { Text("Open app settings") }
@@ -128,7 +128,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             val control = remember(refresh) { AssistantAccessibilityService.instance != null || accessibilityOn(context) }
             Step(
-                "Accessibility (screen control) " + if (control) "✓" else "✗",
+                "Accessibility (screen control) " + if (control) "(on)" else "(off)",
                 "To operate allowed apps. Open Installed (or Downloaded) apps > Mevora > On. " +
                     "If you see Restricted setting, tap OK, open App settings, choose the three dots > Allow restricted settings, then turn it on again."
             ) {
@@ -141,7 +141,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             val listener = remember(refresh) { NotificationStore.listenerEnabled(context) }
             Step(
-                "Notification access " + if (listener) "✓" else "✗",
+                "Notification access " + if (listener) "(on)" else "(off)",
                 "To read notifications. Banking and payment apps are never read. If restricted, use App settings > Allow restricted settings."
             ) {
                 if (!listener) {
@@ -152,7 +152,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val exact = remember(refresh) { context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }
                 Step(
-                    "Alarms and reminders " + if (exact) "✓" else "✗",
+                    "Alarms and reminders " + if (exact) "(on)" else "(off)",
                     "So reminders fire on time."
                 ) {
                     if (!exact) {
@@ -164,7 +164,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             val dnd = remember(refresh) { context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted }
             Step(
-                "Do Not Disturb access " + if (dnd) "✓" else "✗",
+                "Do Not Disturb access " + if (dnd) "(on)" else "(off)",
                 "To switch Do Not Disturb."
             ) {
                 if (!dnd) {
@@ -173,7 +173,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             val write = remember(refresh) { Settings.System.canWrite(context) }
             Step(
-                "Modify system settings " + if (write) "✓" else "✗",
+                "Modify system settings " + if (write) "(on)" else "(off)",
                 "To change screen brightness."
             ) {
                 if (!write) {
@@ -181,7 +181,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 }
             }
             Step(
-                "${groups.size + 1}. Speech recognition " + if (recognizer) "✓" else "✗",
+                "${groups.size + 1}. Speech recognition " + if (recognizer) "(on)" else "(off)",
                 "Needs a speech service such as the Google app."
             ) {
                 if (!recognizer) {
@@ -196,7 +196,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             val overlayOk = remember(refresh) { Settings.canDrawOverlays(context) }
             Step(
-                "Display over other apps " + if (overlayOk) "✓" else "✗",
+                "Display over other apps " + if (overlayOk) "(on)" else "(off)",
                 "So the wake word can open Mevora over another app. Without it, use the Speak button in the notification."
             ) {
                 if (!overlayOk) {
@@ -207,7 +207,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
             }
             Step(
-                "Ignore battery optimization " + if (battery) "✓" else "✗",
+                "Ignore battery optimization " + if (battery) "(on)" else "(off)",
                 "So Android does not stop listening, reminders or the assistant in the background."
             ) {
                 if (!battery) {
