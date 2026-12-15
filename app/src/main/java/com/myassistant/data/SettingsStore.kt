@@ -18,22 +18,22 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
-enum class ReplyLanguage(val label: String) { SAME("Same as me"), HINDI("Hindi"), ENGLISH("English") }
 
 /** How the assistant screen looks while it is active (Settings > Look). */
 enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDGE_GLOW("Edge glow") }
 
+/** How fast the assistant works the screen. Slower gives you more time to follow along. */
+enum class ActionSpeed(val label: String, val factor: Float) { SLOW("Slow", 1.8f), NORMAL("Normal", 1.0f), FAST("Fast", 0.5f) }
 enum class VisualTheme(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 
 /** Which wake word engine listens in the background. OFFLINE needs no account or key. */
 enum class WakeEngineType(val label: String) { OFFLINE("Offline (no key)"), PICOVOICE("Picovoice (needs key)") }
 
 data class Settings(
-    val assistantName: String = "Mevora",
-    val replyLanguage: ReplyLanguage = ReplyLanguage.ENGLISH,
+    val assistantName: String = "Jarvis",
     val personality: String = "Short and friendly",
     val enabled: Boolean = true,
-    val speechLocale: String = "hi-IN",
+    val speechLocale: String = "en-IN",
     /** Claude model. The other providers have their own model fields below. */
     val model: String = Provider.ULTRA.defaultModel,
     val geminiModel: String = Provider.GEMINI.defaultModel,
@@ -50,6 +50,8 @@ data class Settings(
     /** Screen control in every app except sensitive ones. */
     val controlAll: Boolean = false,
     val dmCap: Int = 20,
+    /** Pace of taps, scrolls and waits while the assistant controls the screen. */
+    val actionSpeed: ActionSpeed = ActionSpeed.NORMAL,
     val followCap: Int = 20,
     /** Name of an installed text-to-speech voice. Empty means the phone's default for the language. */
     val ttsVoice: String = "",
@@ -87,7 +89,7 @@ data class Settings(
     val liveModel: String = DEFAULT_LIVE_MODEL,
     val liveVoice: String = "Puck",
     /** Send a small picture of the screen to the assistant about once a second while live (off until the owner turns it on). */
-    val liveScreenShare: Boolean = false
+    val liveScreenShare: Boolean = true
 ) {
     /** Server mode: every AI and voice request goes through the owner's Render server, which holds all the keys. */
     val serverMode: Boolean get() = proxyUrl.isNotBlank()
@@ -134,7 +136,6 @@ const val SERVER_KEY = "via-server"
 class SettingsStore(private val context: Context) {
     private object Keys {
         val name = stringPreferencesKey("name")
-        val language = stringPreferencesKey("language_auto")
         val personality = stringPreferencesKey("personality")
         val enabled = booleanPreferencesKey("enabled")
         val speechLocale = stringPreferencesKey("speech_locale_auto")
@@ -149,6 +150,7 @@ class SettingsStore(private val context: Context) {
         val floatingBubble = booleanPreferencesKey("floating_bubble")
         val controlAll = booleanPreferencesKey("control_all")
         val dmCap = intPreferencesKey("dm_cap")
+        val actionSpeed = stringPreferencesKey("action_speed")
         val followCap = intPreferencesKey("follow_cap")
         val ttsVoice = stringPreferencesKey("tts_voice")
         val ttsRate = floatPreferencesKey("tts_rate")
@@ -180,8 +182,7 @@ class SettingsStore(private val context: Context) {
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         val d = Settings()
         Settings(
-            assistantName = p[Keys.name]?.takeUnless { it == "Jarvis" } ?: d.assistantName,
-            replyLanguage = d.replyLanguage, // English only
+            assistantName = p[Keys.name]?.takeUnless { it.isBlank() } ?: d.assistantName,
             personality = p[Keys.personality] ?: d.personality,
             enabled = p[Keys.enabled] ?: d.enabled,
             speechLocale = p[Keys.speechLocale] ?: d.speechLocale,
@@ -196,6 +197,7 @@ class SettingsStore(private val context: Context) {
             floatingBubble = p[Keys.floatingBubble] ?: d.floatingBubble,
             controlAll = p[Keys.controlAll] ?: d.controlAll,
             dmCap = p[Keys.dmCap] ?: d.dmCap,
+            actionSpeed = ActionSpeed.entries.firstOrNull { it.name == p[Keys.actionSpeed] } ?: d.actionSpeed,
             followCap = p[Keys.followCap] ?: d.followCap,
             ttsVoice = p[Keys.ttsVoice] ?: d.ttsVoice,
             ttsRate = p[Keys.ttsRate] ?: d.ttsRate,
@@ -228,7 +230,6 @@ class SettingsStore(private val context: Context) {
     suspend fun save(s: Settings) {
         context.dataStore.edit { p ->
             p[Keys.name] = s.assistantName
-            p[Keys.language] = s.replyLanguage.name
             p[Keys.personality] = s.personality
             p[Keys.enabled] = s.enabled
             p[Keys.speechLocale] = s.speechLocale
@@ -243,6 +244,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.floatingBubble] = s.floatingBubble
             p[Keys.controlAll] = s.controlAll
             p[Keys.dmCap] = s.dmCap
+            p[Keys.actionSpeed] = s.actionSpeed.name
             p[Keys.followCap] = s.followCap
             p[Keys.ttsVoice] = s.ttsVoice
             p[Keys.ttsRate] = s.ttsRate
@@ -321,5 +323,14 @@ class SettingsStore(private val context: Context) {
 
     fun setProxyToken(value: String) {
         secrets.edit().putString("proxy_token", value.trim()).apply()
+    }
+
+    /** Random id made once on this phone. Used only to get a free token; it says nothing about the person. */
+    fun deviceId(): String {
+        val saved = secrets.getString("device_id", "").orEmpty()
+        if (saved.length >= 16) return saved
+        val fresh = java.util.UUID.randomUUID().toString()
+        secrets.edit().putString("device_id", fresh).apply()
+        return fresh
     }
 }

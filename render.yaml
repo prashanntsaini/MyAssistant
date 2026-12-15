@@ -24,5 +24,17 @@ services:
         sync: false
       - key: ELEVENLABS_API_KEY
         sync: false
+      # Public release: the app gets a free token by itself. Claude and voice stay owner-only.
+      - key: PUBLIC_SIGNUP
+        value: "on"
+      - key: FREE_DAILY_LIMIT
+        value: "40"
+      - key: SIGNUP_PER_IP_PER_DAY
+        value: "30"
+      # Cap for ALL free users together per day. This is what protects your keys and your bill. Raise it as you grow.
+      - key: GLOBAL_DAILY_LIMIT
+        value: "3000"
+      - key: SUPPORT_EMAIL
+        sync: false
       - key: ALLOWED_MODELS
         value: claude-opus-5-5,claude-sonnet-5-5

@@ -175,7 +175,7 @@ class UiController(
         }
         service?.showOverlay("Mevora is using the phone: ${label(packageName)}")
         // Tapping our banner can briefly make it the active window.
-        delay(600)
+        pause(600)
         return null
     }
 
@@ -186,12 +186,15 @@ class UiController(
         }
     }
 
+    /** Waits, scaled by Settings > Action speed. */
+    private suspend fun pause(ms: Long) = delay((ms * settings.actionSpeed.factor).toLong())
+
     private suspend fun humanDelay(packageName: String) {
         if (packageName in UiPolicy.socialApps) delay(Random.nextLong(1500, 6000))
     }
 
     private suspend fun afterAction(done: String): ActionResult {
-        delay(900)
+        pause(900)
         val screen = readScreen()
         return ActionResult(true, "$done Screen now: ${screen.message}")
     }
@@ -232,6 +235,10 @@ class UiController(
             return ActionResult(false, "The message box changed after confirmation. Nothing was sent.")
         }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+        run {
+            val r = Rect().also { again.getBoundsInScreen(it) }
+            service?.showTapRing(r.exactCenterX(), r.exactCenterY())
+        }
         var ok = clickableAncestor(again, long)?.performAction(action) == true
         if (!ok) {
             val b = Rect().also { again.getBoundsInScreen(it) }
@@ -307,7 +314,7 @@ class UiController(
             path.moveTo(w / 2, h * if (down) 0.78f else 0.25f)
             path.lineTo(w / 2, h * if (down) 0.25f else 0.78f)
             if (!s.gesture(path, 450)) return ActionResult(false, "Scroll failed.")
-            delay(700)
+            pause(700)
         }
         return ActionResult(true, "Scrolled $direction.")
     }
@@ -356,7 +363,7 @@ class UiController(
     suspend fun global(action: Int, done: String): ActionResult {
         val s = service ?: return ActionResult(false, NOT_ENABLED)
         if (!s.performGlobalAction(action)) return ActionResult(false, "That did not work.")
-        delay(900)
+        pause(900)
         return ActionResult(true, done)
     }
 
@@ -369,7 +376,7 @@ class UiController(
                     "${it.text ?: ""} ${it.contentDescription ?: ""}".contains(text, ignoreCase = true)
                 }
             ) return readScreen()
-            delay(500)
+            pause(500)
         }
         return ActionResult(false, "'$text' did not appear.")
     }
@@ -395,7 +402,7 @@ class UiController(
         blocked(packageName)?.let { return ActionResult(false, it) }
         val opened = openInApp(url, packageName)
         if (!opened.ok) return opened
-        delay(2500)
+        pause(2500)
         return if (service == null) ActionResult(true, "Opened the profile. $NOT_ENABLED") else readScreen()
     }
 
@@ -403,7 +410,7 @@ class UiController(
         repeat(20) {
             val root = root()
             if (root?.packageName?.toString() == packageName) visibleNodes(root).firstOrNull(find)?.let { return it }
-            delay(500)
+            pause(500)
         }
         return null
     }
@@ -454,7 +461,7 @@ class UiController(
             return ActionResult(false, "Send could not be tapped. The message is typed but not sent.")
         }
         record(packageName, UiPolicy.Risk.SEND)
-        delay(1200)
+        pause(1200)
         val cleared = !box.refresh() || box.isShowingHintText || box.text?.toString() != text
         return ActionResult(true, if (cleared) "Message sent." else "Tapped Send, but could not verify it left.")
     }

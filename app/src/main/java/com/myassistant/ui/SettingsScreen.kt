@@ -75,6 +75,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.myassistant.control.UiPolicy
+import com.myassistant.data.ActionSpeed
 import com.myassistant.data.GlowStyle
 import com.myassistant.data.Provider
 import com.myassistant.data.DEFAULT_LIVE_MODEL
@@ -125,18 +126,20 @@ fun SettingsScreen(
     val initialWakeKey = remember { viewModel.wakeKey() }
     var wakeKey by remember { mutableStateOf(initialWakeKey) }
     var savedWakeKey by remember { mutableStateOf(initialWakeKey) }
-    var proxyToken by remember { mutableStateOf(viewModel.proxyToken()) }
+    val initialProxyToken = remember { viewModel.proxyToken() }
+    var proxyToken by remember { mutableStateOf(initialProxyToken) }
     var pageName by rememberSaveable { mutableStateOf(Page.MAIN.name) }
     var query by rememberSaveable { mutableStateOf("") }
     val page = Page.entries.firstOrNull { it.name == pageName } ?: Page.MAIN
 
     val commit: () -> Unit = {
-        val edited = draft.copy(assistantName = draft.assistantName.trim().ifEmpty { "Mevora" })
+        val edited = draft.copy(assistantName = draft.assistantName.trim().ifEmpty { "Jarvis" })
         if (wakeKey != savedWakeKey) {
             viewModel.setWakeKey(wakeKey)
             savedWakeKey = wakeKey
         }
-        viewModel.setProxyToken(proxyToken)
+        // Only when the person changed it: the app may have made its own token since this screen opened.
+        if (proxyToken != initialProxyToken) viewModel.setProxyToken(proxyToken)
         // Merged into the newest stored settings, so what Voice Studio and Skills saved meanwhile is kept.
         viewModel.update { latest ->
             edited.copy(
@@ -404,7 +407,7 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
 private fun AssistantPage(draft: Settings, onChange: (Settings) -> Unit) {
     SwitchRow("Assistant on", "No commands will run while off", draft.enabled) { onChange(draft.copy(enabled = it)) }
     Field("Assistant name", draft.assistantName) { onChange(draft.copy(assistantName = it)) }
-    Field("Personality", draft.personality) { onChange(draft.copy(personality = it)) }
+    Field("Custom instructions (personality)", draft.personality) { onChange(draft.copy(personality = it)) }
     Label("I speak (speech recognition)")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("hi-IN" to "Hindi / Hinglish", "en-IN" to "English").forEach { (locale, label) ->
@@ -630,7 +633,7 @@ private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (
 @Composable
 private fun ScreenPage(draft: Settings, onChange: (Settings) -> Unit) {
     val context = LocalContext.current
-    SwitchRow("Floating button", "A small button over other apps. Tap its cross to close it; turn it on again here", draft.floatingBubble) {
+    SwitchRow("Floating button", "A small colourful orb over other apps. Long press it and drag it onto the X to remove it; turn it on again here", draft.floatingBubble) {
         onChange(draft.copy(floatingBubble = it))
     }
     SwitchRow("Hands-free", "Keep listening after each command until you say stop", draft.handsFree) {
@@ -638,6 +641,16 @@ private fun ScreenPage(draft: Settings, onChange: (Settings) -> Unit) {
     }
     SwitchRow("Control every app", "Banking, payment, SMS and password apps stay blocked by name, so check yours", draft.controlAll) {
         onChange(draft.copy(controlAll = it))
+    }
+    Label("Action speed")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ActionSpeed.entries.forEach { speed ->
+            FilterChip(
+                selected = draft.actionSpeed == speed,
+                onClick = { onChange(draft.copy(actionSpeed = speed)) },
+                label = { Text(speed.label) }
+            )
+        }
     }
     Field("Daily messages per app", draft.dmCap.toString()) {
         onChange(draft.copy(dmCap = it.filter(Char::isDigit).take(3).toIntOrNull() ?: 0))

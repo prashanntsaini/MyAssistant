@@ -2,14 +2,8 @@ package com.myassistant.data
 
 /** Which language the current command is in, and Devanagari to Hinglish for the screen. */
 object Lang {
-    @Volatile var hindi = false
-
-    private val hinglish = Regex("[\u0900-\u097F]|\\b(kya|hai|hain|karo|kar|kholo|batao|bolo|mujhe|mera|meri|kaise|kaisa|kab|kahan|kyun|nahi|lagao|bhejo|sunao|chalao|aaj|kal)\\b", RegexOption.IGNORE_CASE)
-
-    fun detect(command: String, setting: ReplyLanguage) {
-        // The app speaks and writes English only. Hindi commands are still understood.
-        hindi = false
-    }
+    /** English only now. Set to true to bring back Hindi replies (Devanagari, shown as Hinglish through roman()). */
+    const val hindi = false
 
     fun pick(hi: String, en: String) = if (hindi) hi else en
 

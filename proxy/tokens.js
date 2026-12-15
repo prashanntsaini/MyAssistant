@@ -18,7 +18,7 @@ function sign(secret, body) {
 /** opts: { name, limit (requests per day), voice, claude, days (valid for N days; 0 = no expiry) } */
 function makeUserToken(secret, opts) {
   const payload = {
-    i: crypto.randomBytes(6).toString('hex'),
+    i: typeof opts.id === 'string' && /^[a-f0-9]{12}$/.test(opts.id) ? opts.id : crypto.randomBytes(6).toString('hex'),
     n: String(opts.name || 'user').slice(0, 40),
     l: Number.isFinite(opts.limit) && opts.limit > 0 ? Math.floor(opts.limit) : 0,
     v: opts.voice ? 1 : 0,

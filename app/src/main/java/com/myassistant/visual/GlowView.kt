@@ -30,7 +30,7 @@ import kotlin.math.sin
 
 /**
  * Draws the colourful glow: a rainbow that rises from the bottom while listening, a spinning orb while
- * thinking, a flowing waveform while speaking, or a Siri-style glow around the screen edge.
+ * thinking, a flowing waveform while speaking, or a glow around the screen edge.
  *
  * Everything the draw loop needs (paints, paths, gradients, matrices) is created once, so a frame allocates
  * nothing. The loop runs only while something is visible, and stops while the screen is off.
@@ -42,17 +42,16 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private val density = resources.displayMetrics.density
     private val choreographer = Choreographer.getInstance()
 
-    // Vivid, fully saturated colours: they stay bright on top of both light and dark screens.
-    // Black and white only: the glow is shades of white, so it never looks colourful.
-    private val blue = Color.rgb(255, 255, 255)
-    private val red = Color.rgb(214, 214, 214)
-    private val yellow = Color.rgb(232, 232, 232)
-    private val green = Color.rgb(245, 245, 245)
-    private val violet = Color.rgb(190, 190, 190)
-    private val pink = Color.rgb(222, 222, 222)
+    // Vivid and fully saturated, they stay bright on top of both light and dark screens.
+    private val blue = Color.rgb(46, 98, 255)
+    private val red = Color.rgb(255, 150, 50)      // orange
+    private val yellow = Color.rgb(255, 64, 160)   // pink
+    private val green = Color.rgb(0, 214, 255)     // cyan
+    private val violet = Color.rgb(160, 70, 255)
+    private val pink = Color.rgb(64, 242, 166)     // mint
 
-    private val blobColors = intArrayOf(green, blue, violet, pink, red, yellow)
-    private val rainbow = intArrayOf(green, blue, violet, pink, red, yellow, green)
+    private val blobColors = intArrayOf(green, blue, violet, yellow, red, pink)
+    private val rainbow = intArrayOf(green, blue, violet, yellow, red, pink, green)
     private val piF = Math.PI.toFloat()
 
     // Smoothed animation values.
@@ -394,7 +393,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
         }
     }
 
-    // ---- Siri-style: a bright flowing gradient tracing the whole screen edge ----
+    // ---- Edge glow: a bright flowing gradient tracing the whole screen edge ----
 
     private fun drawEdge(canvas: Canvas, w: Float, h: Float, alpha: Float, think: Float) {
         if (alpha < 0.01f) return
@@ -479,12 +478,12 @@ uniform float uGain;
 
 float3 pal(float x) {
     x = fract(x) * 6.0;
-    float3 c0 = float3(0.96, 0.96, 0.96);
-    float3 c1 = float3(1.00, 1.00, 1.00);
-    float3 c2 = float3(0.78, 0.78, 0.78);
-    float3 c3 = float3(0.92, 0.92, 0.92);
-    float3 c4 = float3(0.84, 0.84, 0.84);
-    float3 c5 = float3(0.98, 0.98, 0.98);
+    float3 c0 = float3(0.00, 0.84, 1.00);
+    float3 c1 = float3(0.18, 0.38, 1.00);
+    float3 c2 = float3(0.63, 0.27, 1.00);
+    float3 c3 = float3(1.00, 0.25, 0.63);
+    float3 c4 = float3(1.00, 0.59, 0.20);
+    float3 c5 = float3(0.25, 0.95, 0.65);
     float3 r = mix(c0, c1, smoothstep(0.0, 1.0, x));
     r = mix(r, c2, smoothstep(1.0, 2.0, x));
     r = mix(r, c3, smoothstep(2.0, 3.0, x));

@@ -13,6 +13,7 @@ import com.myassistant.visual.OverlayHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.myassistant.voice.ElevenLabsProvider
 import com.myassistant.voice.VoiceCache
@@ -79,6 +80,11 @@ class App : Application() {
         super.onCreate()
         settings = SettingsStore(this)
         visual.addListener { overlayHost.sync() }
+        // Public release: get a free token by itself on first start (does nothing when a token exists).
+        appScope.launch {
+            val first = settings.settings.first()
+            if (first.serverMode) com.myassistant.data.AutoSignup.ensure(settings, first.proxyUrl.trim())
+        }
         appScope.launch {
             settings.settings.collect {
                 latestSettings = it

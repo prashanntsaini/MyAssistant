@@ -12,9 +12,31 @@ android {
         applicationId = "com.myassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "3.7"
+        versionCode = 40
+        versionName = "4.0"
     }
+
+    // Public release signing. The keystore never lives in the repo: CI decodes it from a secret and sets these variables.
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_FILE").orEmpty()
+    val hasKeystore = keystorePath.isNotBlank() && file(keystorePath).exists()
+    signingConfigs {
+        if (hasKeystore) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // Shrinking is off on purpose: Vosk, JNA and Porcupine load native code by name and break easily.
+            isMinifyEnabled = false
+            signingConfig = if (hasKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
+    }
+    lint { checkReleaseBuilds = false }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Tiny proxy that keeps the Anthropic API key off the phone",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
+  "scripts": { "start": "node server.js", "test": "node test.js && node test-signup.js" },
   "engines": { "node": ">=22" },
   "license": "MIT",
   "private": true

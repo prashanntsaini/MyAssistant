@@ -8,7 +8,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 
 /**
- * Frosted-glass helper (Android 12+). Blurs whatever is behind one of our windows, like Siri does.
+ * Frosted-glass helper (Android 12+). Blurs whatever is behind one of our windows for a frosted-glass look.
  * On older phones, or when the owner turned "window blurs" off, every call quietly does nothing and the
  * darker veil + translucent card still give a glass look.
  */

@@ -65,7 +65,7 @@ class Tools(
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private fun allDefinitions(): JSONArray = JSONArray()
-        .put(tool("web_search", "Research a topic or current news. Returns encyclopedia extracts and recent headlines.",
+        .put(tool("web_search", "Research a topic or current news. Returns encyclopedia extracts, web result snippets and recent headlines. Call it several times with different queries for deep research.",
             Param("query", "string", "Short search words")))
         .put(tool("weather", "Current weather and 3 day forecast. Leave place empty for the owner's own location.",
             Param("place", "string", "City name", required = false)))

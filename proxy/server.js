@@ -12,6 +12,8 @@
 //   POST /admin/users                         -> (owner) make a personal token for one user
 //   GET  /admin/usage                         -> (owner) who used how much today
 //   POST /admin/revoke                        -> (owner) block one user at once
+//   POST /signup                              -> (public, only if PUBLIC_SIGNUP=on) free personal token for one phone
+//   GET  /privacy, /terms                     -> public pages for your website or store listing
 //   GET  /health                              -> {"ok":true}
 //
 // WHO MAY CALL. APP_TOKEN is the owner's token: no daily limit, may use Claude and voice, may use /admin.
@@ -39,6 +41,12 @@
 //   REVOKED_USERS      (optional) user ids to block for good, comma separated (ids are shown when a token is made)
 //   USER_TOKEN_SECRET  (optional) secret for signing personal tokens; default is derived from APP_TOKEN
 //   KEY_STRATEGY       (optional) "sticky" (default: stay on a key until its limit) or "round-robin"
+//   PUBLIC_SIGNUP      (optional) on = the app gets a free token by itself. Default off.
+//   FREE_DAILY_LIMIT   (optional) requests per day for a free token, default 40 (Claude and voice stay off)
+//   FREE_TOKEN_DAYS    (optional) how long a free token is valid, default 365
+//   SIGNUP_PER_IP_PER_DAY (optional) new phones per network address per day, default 30
+//   GLOBAL_DAILY_LIMIT (optional) cap for ALL non-owner users together per day, protects your keys and bill. 0 = none
+//   SUPPORT_EMAIL      (optional) shown on /privacy and /terms
 //   PORT               set by Render
 
 const http = require('http');
@@ -54,6 +62,13 @@ const RATE_PER_MINUTE = Number(process.env.RATE_PER_MINUTE || 120);
 const DEFAULT_DAILY_LIMIT = Number(process.env.DEFAULT_DAILY_LIMIT || 100);
 const RATE_PER_USER = Number(process.env.RATE_PER_USER || 20);
 const DAY_OFFSET_MINUTES = Number(process.env.DAY_OFFSET_MINUTES || 330);
+// Public sign-up (the app asks for a free token by itself on first start).
+const PUBLIC_SIGNUP = ['on', '1', 'true', 'yes'].includes((process.env.PUBLIC_SIGNUP || '').toLowerCase());
+const FREE_DAILY_LIMIT = Number(process.env.FREE_DAILY_LIMIT || 40);
+const FREE_TOKEN_DAYS = Number(process.env.FREE_TOKEN_DAYS || 365);
+const SIGNUP_PER_IP_PER_DAY = Number(process.env.SIGNUP_PER_IP_PER_DAY || 30);
+const GLOBAL_DAILY_LIMIT = Number(process.env.GLOBAL_DAILY_LIMIT || 0); // all non-owner users together; 0 = no cap
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'not set (ask the app owner)';
 const ROUND_ROBIN = (process.env.KEY_STRATEGY || '').toLowerCase() === 'round-robin';
 const MAX_BODY_BYTES = 8 * 1024 * 1024; // chat requests, with photos
 const MAX_UPLOAD_BYTES = 60 * 1024 * 1024; // voice samples
@@ -282,6 +297,7 @@ setInterval(() => {
 
 const USER_SECRET = tokens.secretFor(APP_TOKEN);
 const revoked = new Set((process.env.REVOKED_USERS || '').split(/[\s,;]+/).filter(Boolean));
+const globalUse = { day: -1, used: 0 };
 const usage = new Map(); // user id -> { name, day, used, total, minute, mcount, limit }
 const dayNow = () => Math.floor((Date.now() + DAY_OFFSET_MINUTES * 60_000) / 86_400_000);
 const secondsToNextDay = () => Math.max(60, Math.ceil(((dayNow() + 1) * 86_400_000 - (Date.now() + DAY_OFFSET_MINUTES * 60_000)) / 1000));
@@ -320,6 +336,11 @@ function usageEntry(who) {
 function charge(who) {
   const u = usageEntry(who);
   if (!who.admin) {
+    const day = dayNow();
+    if (globalUse.day !== day) { globalUse.day = day; globalUse.used = 0; }
+    if (GLOBAL_DAILY_LIMIT > 0 && globalUse.used >= GLOBAL_DAILY_LIMIT) {
+      return { status: 503, message: 'The free service is full for today. Please try again tomorrow.', retry: secondsToNextDay() };
+    }
     if (u.mcount >= RATE_PER_USER) {
       return { status: 429, message: 'Too many requests. Wait a moment and try again.', retry: 30 };
     }
@@ -330,6 +351,7 @@ function charge(who) {
   u.used += 1;
   u.mcount += 1;
   u.total += 1;
+  if (!who.admin) globalUse.used += 1;
   return null;
 }
 
@@ -484,6 +506,58 @@ async function readSmallJson(req) {
   }
 }
 
+const signups = new Map(); // ip -> { day, count }
+setInterval(() => { const d = dayNow(); for (const [ip, e] of signups) if (e.day !== d) signups.delete(ip); }, 600_000).unref();
+
+/** Free personal token for one phone. The same device id always gets the same user id, so re-installing does not reset the limit. */
+async function handleSignup(req, res, ip) {
+  if (!PUBLIC_SIGNUP) return send(res, 403, { error: { message: 'Public sign-up is closed. Ask the owner for a token.' } });
+  const b = await readSmallJson(req);
+  if (!b) return send(res, 400, { error: { message: 'Invalid JSON' } });
+  const device = typeof b.device === 'string' ? b.device.trim() : '';
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(device)) return send(res, 400, { error: { message: 'Send {"device":"<random id, 16-64 characters>"}' } });
+  const id = crypto.createHmac('sha256', USER_SECRET).update('device:' + device).digest('hex').slice(0, 12);
+  if (revoked.has(id)) return send(res, 403, { error: { message: 'Your access has been blocked.' } });
+  const day = dayNow();
+  let e = signups.get(ip);
+  if (!e || e.day !== day) { e = { day, devices: new Set() }; signups.set(ip, e); }
+  // Only NEW phones count: many people share one mobile-network address, and the same phone asking again is harmless.
+  if (!e.devices.has(id) && e.devices.size >= SIGNUP_PER_IP_PER_DAY) {
+    return send(res, 429, { error: { message: 'Too many sign-ups from this network today. Try again tomorrow.' } }, { 'Retry-After': String(secondsToNextDay()) });
+  }
+  e.devices.add(id);
+  const { token, payload } = tokens.makeUserToken(USER_SECRET, {
+    id, name: 'user-' + id.slice(0, 4), limit: FREE_DAILY_LIMIT, voice: false, claude: false, days: FREE_TOKEN_DAYS,
+  });
+  return send(res, 200, { token, daily_limit: FREE_DAILY_LIMIT, expires: payload.e ? new Date(payload.e * 1000).toISOString() : null });
+}
+
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function page(res, title, body) {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px 18px}h1{font-size:1.5rem}h2{font-size:1.1rem;margin-top:1.6em}</style></head><body>${body}</body></html>`;
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' });
+  res.end(html);
+}
+const privacyHtml = () => `<h1>Privacy Policy</h1>
+<p>This policy explains what the voice assistant app (the “app”) and its server do with your data. Short version: you need no account, and the server keeps no copy of your conversations.</p>
+<h2>What the app uses</h2>
+<ul>
+<li><b>Voice and text commands.</b> Your speech and typed commands are sent to the server, which passes them to AI providers (Google Gemini, and Groq, OpenRouter, Anthropic or ElevenLabs where enabled) to understand and answer you.</li>
+<li><b>Screen pictures.</b> Only while the assistant is working in other apps and “share screen” is on, small pictures of your screen are sent to the AI provider so it can see what you see. Banking, payment, messaging, password and system apps are never captured.</li>
+<li><b>Phone features.</b> Contacts, calendar, calls, SMS, notifications, location and the accessibility service are used on your phone only when you ask for something that needs them. Calls, messages and payments always ask for your confirmation first.</li>
+<li><b>Notes, lists, reminders, memory.</b> Stay on your phone.</li>
+</ul>
+<h2>What the server stores</h2>
+<p>The server stores no conversations, audio or screen pictures. It keeps in memory only an anonymous user id, a request counter for your daily limit, and your network address for abuse protection. These are lost when the server restarts. Your requests are processed by the AI providers named above under their own terms, which may include temporary logging by them. Do not say or show private things (passwords, bank details) to the assistant.</p>
+<h2>Your choices</h2>
+<ul><li>Turn off “share screen”, the accessibility service or any permission in the app or in Android settings at any time.</li>
+<li>Uninstalling the app deletes everything saved on your phone. There is no account to delete.</li></ul>
+<h2>Children</h2><p>The app is not meant for children under 13.</p>
+<h2>Contact</h2><p>${esc(SUPPORT_EMAIL)}</p>`;
+const termsHtml = () => `<h1>Terms of Use</h1>
+<p>The assistant is provided “as is”, without warranty. AI can make mistakes: check important results, especially calls, messages and payments. You are responsible for what you ask it to do on your phone. Free use has a daily limit and may be changed or stopped to prevent abuse. Do not use the service to break the law, harass people, or attack the service. Contact: ${esc(SUPPORT_EMAIL)}.</p>`;
+
 async function handleAdmin(req, res, path) {
   if (req.method === 'POST' && path === '/admin/users') {
     const b = await readSmallJson(req);
@@ -518,10 +592,14 @@ const server = http.createServer(async (req, res) => {
     const query = queryRaw ? `?${queryRaw}` : '';
 
     if (req.method === 'GET' && (path === '/' || path === '/health')) return send(res, 200, { ok: true });
+    if (req.method === 'GET' && path === '/privacy') return page(res, 'Privacy Policy', privacyHtml());
+    if (req.method === 'GET' && path === '/terms') return page(res, 'Terms of Use', termsHtml());
 
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').toString().split(',')[0].trim();
     if (failedTooOften(ip)) return send(res, 429, { error: { message: 'Too many wrong attempts. Wait one minute.' } }, { 'Retry-After': '60' });
     if (limited(ip)) return send(res, 429, { error: { message: 'Too many requests, slow down' } });
+
+    if (req.method === 'POST' && path === '/signup') return await handleSignup(req, res, ip);
 
     const who = identify(req);
     if (!who) {

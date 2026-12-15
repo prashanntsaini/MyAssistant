@@ -63,6 +63,11 @@ class AssistantVisual {
     /** Called by the STOP pill. */
     var onStop: (() -> Unit)? = null
 
+    /** A command typed into the popup's "Talk or type" box (set by the view model). */
+    var onTypedText: ((String) -> Unit)? = null
+
+    fun submitTyped(text: String) { onTypedText?.invoke(text) }
+
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val handler = Handler(Looper.getMainLooper())
     private var yes: (() -> Unit)? = null

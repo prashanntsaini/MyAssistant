@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import java.io.File
 import androidx.lifecycle.AndroidViewModel
@@ -34,7 +36,6 @@ import com.myassistant.agent.SkillCatalog
 import com.myassistant.agent.Tools
 import com.myassistant.data.Provider
 import com.myassistant.data.Lang
-import com.myassistant.data.ReplyLanguage
 import com.myassistant.data.Settings
 import com.myassistant.device.Device
 import com.myassistant.live.LiveHost
@@ -93,6 +94,8 @@ data class HomeState(
     val status: Status = Status.IDLE,
     val partial: String = "",
     val question: String? = null,
+    /** What the assistant is doing right now ("Searching the web…"), shown with an animation in the chat. */
+    val activity: String = "",
     val entries: List<Entry> = emptyList(),
     /** Set when the cloned voice could not be used and the phone's voice spoke instead. */
     val voiceNote: String? = null,
@@ -288,7 +291,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         app.stopHandler = stopper
-        tools.onToolStart = { name -> visual.setStatusLine(ToolStatus.line(name)) }
+        visual.onTypedText = { text -> typedFromPopup(text) }
+        tools.onToolStart = { name ->
+            visual.setStatusLine(ToolStatus.line(name))
+            state.update { it.copy(activity = ToolStatus.line(name)) }
+        }
         claudeClient.routeProvider = { app.serverRoute() }
         openAiClient.routeProvider = { app.serverRoute() }
         viewModelScope.launch {
@@ -411,6 +418,27 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         if (text.isNotBlank()) startCommand(text.trim())
     }
 
+    /** Text typed into the popup: goes into the live conversation, or replaces what is being listened for. */
+    private fun typedFromPopup(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val session = live
+        if (session != null) {
+            session.sendText(t)
+            visual.setText(t)
+            return
+        }
+        if (job?.isActive == true) {
+            // Typing takes over from listening: stop quietly, then run the typed command.
+            job?.cancel()
+            job = null
+            voice.stop()
+            Handler(Looper.getMainLooper()).postDelayed({ if (job?.isActive != true) startCommand(t) }, 300)
+        } else {
+            startCommand(t)
+        }
+    }
+
     /** Buttons on the confirmation dialog. */
     fun answer(yes: Boolean) {
         answer?.complete(yes)
@@ -467,11 +495,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (typed == null) command = speech.corrections.apply(command)
                     command = Spelling.fixNames(command)
                     actions.clear()
-                    Lang.detect(command, current.replyLanguage)
                     tools.callStarted = false
                     ui.newCommand(current)
                     tools.disabled = SkillCatalog.disabledTools(current.disabledSkills)
-                    state.update { it.copy(status = Status.THINKING, partial = Lang.roman(command)) }
+                    state.update { it.copy(status = Status.THINKING, partial = Lang.roman(command), activity = "Thinking…") }
                     visual.setLevel(0f)
                     visual.setState(VisualState.THINKING)
                     visual.setText(Lang.roman(command))
@@ -494,21 +521,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     else withContext(Dispatchers.IO) { device.memory.macroFor(command) }
                     val reply = if (macro != null) {
                         if (agent.usable(current).isEmpty()) {
-                            "Add your token in Settings > Server to run macros."
+                            Lang.pick("मैक्रो चलाने के लिए Settings > Server में अपना token डालो।", "Add your token in Settings > Server to run macros.")
                         } else {
                             agent.run(
                                 "Run my macro '${macro.trigger}'. Do these steps in order: ${macro.steps}",
                                 current, ui.foregroundApp()
-                            ) { actions.add(it) }
+                            ) { noteAction(actions, it) }
                         }
                     } else if (file != null) {
-                        if (agent.usable(current).isEmpty()) "Add your token in Settings > Server."
-                        else agent.run(file.addTo(command), current, "") { actions.add(it) }
-                    } else fastPath.tryHandle(command) { actions.add(it) }
+                        if (agent.usable(current).isEmpty()) Lang.pick("Settings > Server में अपना token डालो।", "Add your token in Settings > Server.")
+                        else agent.run(file.addTo(command), current, "") { noteAction(actions, it) }
+                    } else fastPath.tryHandle(command) { noteAction(actions, it) }
                         ?: if (agent.usable(current).isEmpty()) {
-                            "I did not understand. Add your token in Settings > Server."
+                            Lang.pick("मुझे समझ नहीं आया। Settings > Server में अपना token डालो।", "I did not understand. Add your token in Settings > Server.")
                         } else {
-                            agent.run(command, current, ui.foregroundApp()) { actions.add(it) }
+                            agent.run(command, current, ui.foregroundApp()) { noteAction(actions, it) }
                         }
                     if (tools.callStarted) {
                         record(command, reply, actions)
@@ -525,11 +552,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 throw e
             } catch (e: Exception) {
                 visual.flashError()
-                say(command, e.message ?: "Something went wrong.", actions)
+                say(command, e.message ?: Lang.pick("कुछ गड़बड़ हो गई।", "Something went wrong."), actions)
             }
-            state.update { it.copy(status = Status.IDLE, partial = "") }
+            state.update { it.copy(status = Status.IDLE, partial = "", activity = "") }
         }
         job?.invokeOnCompletion { cause -> if (cause == null) endTask() }
+    }
+
+    /** Keeps the action list and moves the on-screen stage forward: after a search the model reads and learns. */
+    private fun noteAction(actions: MutableList<String>, action: String) {
+        actions.add(action)
+        val next = if (action.startsWith("web_search")) "Reading sources and learning…" else "Writing your answer…"
+        state.update { if (it.status == Status.THINKING) it.copy(activity = next) else it }
     }
 
     private fun beginTask() {
@@ -557,6 +591,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 status = Status.IDLE,
                 partial = "",
+                activity = "",
                 file = null,
                 entries = (listOf(Entry(Lang.roman(command), shown(reply), actions.toList(), file = it.file)) + it.entries).take(30)
             )
@@ -565,6 +600,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun say(command: String, reply: String, actions: List<String>) {
         record(command, reply, actions)
+        // Nothing to say (for example after controlling an app): stay silent, like Skydive.
+        if (reply.isBlank()) {
+            visual.setStatusLine("")
+            visual.setState(VisualState.IDLE)
+            state.update { it.copy(status = Status.IDLE) }
+            return
+        }
         state.update { it.copy(status = Status.SPEAKING) }
         visual.setState(VisualState.SPEAKING)
         visual.setText(shown(reply))
@@ -680,7 +722,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 }
 
 /** Text for the screen. Code blocks are left exactly as written. */
-private fun shown(reply: String) = if (reply == "हो गया।") "Done." else
+private fun shown(reply: String) =
     reply.split("```").mapIndexed { i, part -> if (i % 2 == 0) Lang.roman(part) else part }.joinToString("```")
 
 /** Text for the voice: code is shown on screen, not read out. */

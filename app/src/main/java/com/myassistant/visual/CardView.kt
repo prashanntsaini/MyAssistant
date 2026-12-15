@@ -2,88 +2,142 @@ package com.myassistant.visual
 
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.os.SystemClock
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.PathInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.max
-import kotlin.math.sin
 
 /**
- * The glass bar at the bottom of the screen (like Gemini's): a small glowing orb, the assistant's name and what it
- * is doing, the words (what you say, or the reply as a subtitle), a STOP chip and the Yes / No pills.
- * Only the bar is touchable; the glow behind it never takes a touch, so the app underneath stays usable.
+ * The assistant popup: a floating glass panel at the TOP of the screen (the same one inside our app and over
+ * every other app). A round colourful orb, the assistant's name and what it is doing, the words (what you say
+ * or the reply), a round Stop button, Yes / No when it asks, and a "Talk or type" box so you can switch between
+ * voice and typing at any time. There is no bar at the bottom.
+ *
+ * Only the panel takes touches; the glow behind it never does, so the app underneath stays usable.
  */
 class CardView(context: Context, private val visual: AssistantVisual) : FrameLayout(context) {
 
     /** Set by the overlay host: the screen size or rotation changed, so the window must be placed again. */
     var onConfigChanged: (() -> Unit)? = null
 
+    /** Set by the overlay host: true while the typing box needs the keyboard (the window must become focusable). */
+    var onKeyboard: ((Boolean) -> Unit)? = null
+
     private val d = resources.displayMetrics.density
     private val blurOn = GlassBlur.supported(context)
     private val ease = PathInterpolator(0.16f, 1f, 0.3f, 1f)
+    private val imm = context.getSystemService(InputMethodManager::class.java)
 
-    private val orb = OrbView(context, visual)
-    private val header = TextView(context).apply {
-        textSize = 12f
+    private val orb = AssistantOrbView(context, visual)
+
+    private val nameText = TextView(context).apply {
+        textSize = 17f
         typeface = Typeface.DEFAULT_BOLD
-        letterSpacing = 0.02f
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val body = TextView(context).apply {
-        textSize = 19f
-        maxLines = 4
+    private val statusText = TextView(context).apply {
+        textSize = 12.5f
+        maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, dp(2), 0, 0)
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val textColumn = LinearLayout(context).apply {
+    private val nameColumn = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        addView(header)
-        addView(body)
+        gravity = Gravity.CENTER_VERTICAL
+        addView(nameText)
+        addView(statusText)
     }
-    private val stop = chip("Stop") { visual.requestStop() }
+    private val stopButton = roundButton("■", 13f, "Stop") { visual.requestStop() }
+
     private val topRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        addView(orb, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
-        addView(textColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        addView(stop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { marginStart = dp(10) })
+        addView(orb, LinearLayout.LayoutParams(dp(52), dp(52)))
+        addView(nameColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        addView(stopButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(8) })
     }
-    private val yes = pill("Yes", Color.rgb(38, 38, 38)) { visual.answerYes() }
-    private val no = pill("No", Color.rgb(96, 96, 96)) { visual.answerNo() }
+
+    /** What you say, or the reply as a subtitle. */
+    private val body = TextView(context).apply {
+        textSize = 18f
+        maxLines = 6
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(6), dp(6), dp(6), dp(4))
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+
+    private val yes = pill("Yes", Color.rgb(46, 98, 255)) { visual.answerYes() }
+    private val no = pill("No", Color.argb(0xB0, 90, 90, 100)) { visual.answerNo() }
     private val buttons = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(12), 0, 0)
+        gravity = Gravity.CENTER
+        setPadding(0, dp(8), 0, dp(2))
         val lp = { LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4); marginEnd = dp(4) } }
         addView(yes, lp())
         addView(no, lp())
         visibility = View.GONE
     }
+
+    /** "Talk or type": type a command while it listens or works. */
+    private val input = EditText(context).apply {
+        hint = "Talk or type"
+        textSize = 15f
+        setSingleLine(true)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        imeOptions = EditorInfo.IME_ACTION_SEND
+        background = null
+        setPadding(dp(14), 0, dp(6), 0)
+        setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) { send(); true } else false
+        }
+        setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                // Over other apps the window is not focusable until the keyboard is wanted.
+                onKeyboard?.invoke(true)
+                v.postDelayed({
+                    v.requestFocus()
+                    imm?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+                }, 90)
+            }
+            false
+        }
+    }
+    private val sendButton = roundButton("↑", 16f, "Send") { send() }
+    private val inputRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, 0, dp(5), 0)
+        addView(input, LinearLayout.LayoutParams(0, dp(42), 1f))
+        addView(sendButton, LinearLayout.LayoutParams(dp(32), dp(32)))
+    }
+    private val inputHolder = FrameLayout(context).apply {
+        setPadding(0, dp(2), 0, 0)
+        addView(inputRow, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+    }
+
     private val box = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
-        setPadding(dp(16), dp(12), dp(14), dp(14))
+        setPadding(dp(12), dp(8), dp(12), dp(10))
         addView(topRow)
+        addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(buttons)
+        addView(inputHolder, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = dp(6) })
     }
 
     private var shown = false
@@ -91,7 +145,7 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
     private val listener = AssistantVisual.Listener { update() }
 
     init {
-        setPadding(dp(16), 0, dp(16), 0)
+        setPadding(dp(12), 0, dp(12), 0)
         clipChildren = false
         clipToPadding = false
         addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
@@ -99,23 +153,37 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
 
     private fun dp(value: Int): Int = (value * d).toInt()
 
+    private fun send() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        input.setText("")
+        closeKeyboard()
+        visual.submitTyped(text)
+    }
+
+    private fun closeKeyboard() {
+        imm?.hideSoftInputFromWindow(input.windowToken, 0)
+        input.clearFocus()
+        onKeyboard?.invoke(false)
+    }
+
     /** The frosted glass: a translucent tint, a soft light sheen on top and a thin bright rim. */
     private fun glass(dark: Boolean): Drawable {
-        val radius = 34f * d
-        val top = if (dark) Color.argb(if (blurOn) 0x74 else 0xE0, 0x30, 0x30, 0x30)
-        else Color.argb(if (blurOn) 0xA6 else 0xF0, 0xFF, 0xFF, 0xFF)
-        val bottom = if (dark) Color.argb(if (blurOn) 0x5C else 0xEA, 0x14, 0x14, 0x14)
-        else Color.argb(if (blurOn) 0x88 else 0xF4, 0xEE, 0xEE, 0xEE)
+        val radius = 32f * d
+        val top = if (dark) Color.argb(if (blurOn) 0x8C else 0xEA, 0x2A, 0x2A, 0x34)
+        else Color.argb(if (blurOn) 0xB4 else 0xF4, 0xFF, 0xFF, 0xFF)
+        val bottom = if (dark) Color.argb(if (blurOn) 0x70 else 0xE4, 0x12, 0x12, 0x1A)
+        else Color.argb(if (blurOn) 0x98 else 0xF0, 0xEE, 0xEE, 0xF4)
         val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
             cornerRadius = radius
             setStroke(
                 max(1, (1.2f * d).toInt()),
-                if (dark) Color.argb(0x70, 255, 255, 255) else Color.argb(0x40, 40, 50, 90)
+                if (dark) Color.argb(0x7A, 255, 255, 255) else Color.argb(0x40, 40, 50, 90)
             )
         }
         val sheen = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.argb(if (dark) 0x34 else 0x80, 255, 255, 255), Color.argb(0, 255, 255, 255))
+            intArrayOf(Color.argb(if (dark) 0x30 else 0x80, 255, 255, 255), Color.argb(0, 255, 255, 255))
         ).apply { cornerRadius = radius }
         return LayerDrawable(arrayOf(base, sheen))
     }
@@ -137,27 +205,25 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         setOnClickListener { onTap() }
     }
 
-    private fun chip(label: String, onTap: () -> Unit): TextView = TextView(context).apply {
-        text = label
-        textSize = 14f
-        typeface = Typeface.DEFAULT_BOLD
+    private fun roundButton(symbol: String, size: Float, description: String, onTap: () -> Unit): TextView = TextView(context).apply {
+        text = symbol
+        textSize = size
         gravity = Gravity.CENTER
-        setPadding(dp(16), dp(9), dp(16), dp(9))
         isClickable = true
-        contentDescription = label
+        contentDescription = description
         setOnClickListener { onTap() }
     }
 
-    /** Keeps the bar clear of display cutouts and side bars (landscape). */
+    /** Keeps the panel clear of display cutouts and side bars (landscape). */
     fun setSideInsets(left: Int, right: Int) {
-        setPadding(max(left, dp(16)), 0, max(right, dp(16)), 0)
+        setPadding(max(left, dp(12)), 0, max(right, dp(12)), 0)
     }
 
     private fun stateLabel(): String = when (visual.state) {
-        VisualState.LISTENING -> "Listening…"
-        VisualState.THINKING -> "Thinking…"
-        VisualState.SPEAKING -> "Speaking…"
-        VisualState.CONFIRMING -> "Yes or no?"
+        VisualState.LISTENING -> "Listening"
+        VisualState.THINKING -> "Working"
+        VisualState.SPEAKING -> "Speaking"
+        VisualState.CONFIRMING -> "Waiting for your answer"
         VisualState.ERROR -> "Stopped"
         VisualState.IDLE -> ""
     }
@@ -167,50 +233,62 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         if (lastDark != dark) {
             lastDark = dark
             box.background = glass(dark)
-            stop.background = GradientDrawable().apply {
+            stopButton.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (dark) Color.argb(0x44, 255, 255, 255) else Color.argb(0x22, 20, 24, 50))
+            }
+            sendButton.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (dark) Color.WHITE else Color.rgb(20, 22, 34))
+            }
+            inputRow.background = GradientDrawable().apply {
                 cornerRadius = 24f * d
-                setColor(if (dark) Color.argb(0x40, 255, 255, 255) else Color.argb(0x1C, 20, 24, 50))
+                setColor(if (dark) Color.argb(0x26, 255, 255, 255) else Color.argb(0x16, 20, 24, 50))
             }
         }
         val main = if (dark) Color.WHITE else Color.rgb(20, 22, 34)
-        val soft = if (dark) Color.argb(0xB8, 255, 255, 255) else Color.argb(0xB0, 20, 22, 34)
-        stop.setTextColor(main)
+        val soft = if (dark) Color.argb(0xC0, 255, 255, 255) else Color.argb(0xB0, 20, 22, 34)
+        nameText.setTextColor(main)
+        statusText.setTextColor(soft)
+        stopButton.setTextColor(main)
+        sendButton.setTextColor(if (dark) Color.rgb(20, 22, 34) else Color.WHITE)
+        input.setTextColor(main)
+        input.setHintTextColor(soft)
 
         val q = visual.question
         val state = visual.state
-        val line = visual.statusLine.ifEmpty { stateLabel() }
-        header.text = visual.name + "  •  " + line
-        header.setTextColor(soft)
+        nameText.text = visual.name
+        statusText.text = visual.statusLine.ifEmpty { stateLabel() }
 
         val words = when {
             q != null -> q
             !visual.showWords -> ""
-            state == VisualState.LISTENING && visual.text.isEmpty() -> "Listening…"
             else -> visual.text
         }
         body.text = words
         body.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
-        body.setTextColor(if (q == null && state == VisualState.LISTENING && visual.text.isEmpty()) soft else main)
+        body.setTextColor(main)
         body.setTypeface(null, if (q != null) Typeface.BOLD else Typeface.NORMAL)
 
         buttons.visibility = if (q != null) View.VISIBLE else View.GONE
+        inputHolder.visibility = if (q != null) View.GONE else View.VISIBLE
 
         val show = (state != VisualState.IDLE && state != VisualState.ERROR) || q != null || visual.stopChip
-        stop.visibility = if (show) View.VISIBLE else View.GONE
         if (show && !shown) {
             shown = true
             box.animate().cancel()
             box.visibility = View.VISIBLE
             box.alpha = 0f
-            box.translationY = 56f * d
-            box.scaleX = 0.94f
-            box.scaleY = 0.94f
+            box.translationY = -48f * d
+            box.scaleX = 0.92f
+            box.scaleY = 0.92f
             box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
                 .setDuration(460).setInterpolator(ease).start()
         } else if (!show && shown) {
             shown = false
+            closeKeyboard()
             box.animate().cancel()
-            box.animate().alpha(0f).translationY(28f * d).scaleX(0.97f).scaleY(0.97f)
+            box.animate().alpha(0f).translationY(-28f * d).scaleX(0.94f).scaleY(0.94f)
                 .setDuration(300).setInterpolator(ease)
                 .withEndAction { if (!shown) box.visibility = View.GONE }.start()
         }
@@ -234,38 +312,5 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         lastDark = null
         update()
         onConfigChanged?.invoke()
-    }
-}
-
-/** A plain white dot on the left of the card. It swells a little with your voice. */
-private class OrbView(context: Context, private val visual: AssistantVisual) : View(context) {
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(90, 255, 255, 255)
-        style = Paint.Style.STROKE
-    }
-    private var level = 0f
-
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        if (isVisible) postInvalidateOnAnimation()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val r = minOf(width, height) / 2f
-        val t = (SystemClock.uptimeMillis() % 200_000L) / 1000f
-        val st = visual.state
-        val target = when (st) {
-            VisualState.LISTENING, VisualState.SPEAKING -> if (visual.fakeLevel) 0.35f + 0.2f * sin(t * 8f) else visual.level
-            VisualState.THINKING, VisualState.CONFIRMING -> 0.2f + 0.15f * sin(t * 3.4f)
-            else -> 0f
-        }
-        level += (target - level) * 0.25f
-        ringPaint.strokeWidth = r * 0.08f
-        canvas.drawCircle(cx, cy, r * (0.62f + 0.3f * level), ringPaint)
-        canvas.drawCircle(cx, cy, r * (0.34f + 0.16f * level), dotPaint)
-        postInvalidateOnAnimation()
     }
 }

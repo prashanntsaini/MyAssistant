@@ -1,3 +1,13 @@
+# Mevora 3.8: floating glass popup, typing, action speed
+- **One popup, always at the top:** the assistant is a floating glass panel at the top of the screen, the same inside the app and over every other app. A round colourful orb, the assistant's name (Jarvis by default) with its status ("Listening", "Working", "Speaking"), the words, a round Stop button, Yes / No when it asks. Nothing opens at the bottom any more.
+- **Talk or type:** a text box in the popup. Type any time: in a live conversation the text is sent like speech; while it listens, typing takes over; while idle it starts a new command. Voice and typing can be mixed in one session.
+- **Shows what it does:** a pulsing ring appears where the assistant is about to tap, on top of any app.
+- **Action speed:** Settings > Screen > Action speed (Slow, Normal, Fast) sets how fast it taps, scrolls and waits, so you can follow along.
+- **Custom instructions:** Settings > Assistant > "Custom instructions (personality)".
+- **Floating button:** the same orb. Long press, then drag onto the X to remove it.
+- **English only:** all screens, replies and prompts are English. Hindi and Hinglish commands are still understood.
+Not yet compiled (no Android SDK here). If Android Studio shows a red error, send me the exact text.
+
 # Mevora 3.7: plain black and white, English only, cleaner Home
 - **No colour:** the whole app is black, white and grey (light and dark). The white glow, the card and the Yes / No buttons are grey too. The colour bloom when the app opens and the Orb are gone (the Orb glow style is removed from Settings > Look).
 - **Floating button:** off by default now. Turn it on in Settings > Screen > "Floating button". It has a small cross in the corner that closes it at any time. Hands-free is a separate switch.

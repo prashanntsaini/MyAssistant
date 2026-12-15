@@ -21,7 +21,7 @@ import com.myassistant.control.AssistantAccessibilityService
  * "Display over other apps" (TYPE_APPLICATION_OVERLAY). If neither is available nothing is added here,
  * and the owner sees the same visuals inside our own app instead.
  *
- * Two windows are used: the glow (never touchable, never focusable) and a small card window that is the
+ * Two windows are used: the glow (never touchable, never focusable) and a glass popup window at the top that is the
  * only part that takes touches, so the app underneath is never blocked.
  */
 class OverlayHost(private val app: App) {
@@ -84,6 +84,7 @@ class OverlayHost(private val app: App) {
         val ins = SystemInsets.read(context)
         c.setSideInsets(ins.left, ins.right)
         c.onConfigChanged = { relayout(context) }
+        c.onKeyboard = { wanted -> setCardFocusable(wanted) }
         windowManager = wm
         glow = g
         card = c
@@ -159,10 +160,23 @@ class OverlayHost(private val app: App) {
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
             type, flags, PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = SystemInsets.read(context).bottom + (18 * density).toInt()
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = SystemInsets.read(context).top + (8 * density).toInt()
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             title = "AssistantCard"
         }
+    }
+
+    /** The typing box needs a focusable window to show the keyboard; otherwise the window stays out of the way. */
+    private fun setCardFocusable(focusable: Boolean) {
+        val c = card ?: return
+        val p = cardParams ?: return
+        val wm = windowManager ?: return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val now = (p.flags and flag) == 0
+        if (now == focusable) return
+        p.flags = if (focusable) p.flags and flag.inv() else p.flags or flag
+        runCatching { wm.updateViewLayout(c, p) }
     }
 
     /** Rotation or a new screen size: read the bars and cutouts again and move the card. */
@@ -171,7 +185,7 @@ class OverlayHost(private val app: App) {
         val p = cardParams ?: return
         val wm = windowManager ?: return
         val ins = SystemInsets.read(context)
-        p.y = ins.bottom + (18 * context.resources.displayMetrics.density).toInt()
+        p.y = ins.top + (8 * context.resources.displayMetrics.density).toInt()
         c.setSideInsets(ins.left, ins.right)
         runCatching { wm.updateViewLayout(c, p) }
     }

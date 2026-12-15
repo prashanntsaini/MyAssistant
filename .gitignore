@@ -6,3 +6,7 @@ local.properties
 desktop/build/
 desktop/.gradle/
 desktop/dist/
+*.jks
+*.keystore
+.env
+proxy/.env

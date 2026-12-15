@@ -18,6 +18,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
+import android.graphics.Color
+import android.view.HapticFeedbackConstants
+import com.myassistant.visual.AssistantOrbView
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
@@ -58,86 +62,239 @@ class AssistantAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var bubble: View? = null
 
-    /** A small draggable button over every app: tap to talk, tap again to stop. */
+    /** The "drag here to close" target that appears while the floating button is long-pressed. */
+    private var closeTarget: View? = null
+
+    /**
+     * The floating button: a small colourful orb over every app. Tap = talk (tap again = stop).
+     * Drag = move (it settles on the nearest side). Long press = a round X appears at the bottom, like
+     * picture-in-picture; drag the orb onto the X and let go to remove it. It never goes away by itself,
+     * and tapping anywhere else does nothing to it.
+     */
     private fun showBubble(show: Boolean) {
         val wm = getSystemService(WindowManager::class.java)
         if (!show) {
+            hideCloseTarget(wm)
             bubble?.let { runCatching { wm.removeView(it) } }
             bubble = null
             return
         }
         if (bubble != null) return
         val density = resources.displayMetrics.density
-        val size = (60 * density).toInt()
+        val size = (64 * density).toInt()
         val params = WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = resources.displayMetrics.widthPixels - size
             y = (180 * density).toInt()
         }
-        // A plain dark button with a mic, and a small cross in the corner that closes it.
-        val view = FrameLayout(this)
-        val button = ImageView(this).apply {
-            setImageResource(com.myassistant.R.drawable.ic_mic)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val pad = (13 * density).toInt()
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xFF1C1C1C.toInt())
-                setStroke((1.5f * density).toInt(), 0x66FFFFFF)
-            }
-            alpha = 0.95f
-            contentDescription = "Mevora"
+        val view = AssistantOrbView(this, app.visual).apply {
+            contentDescription = "Assistant"
+            elevation = 6 * density
         }
-        val buttonSize = (48 * density).toInt()
-        view.addView(button, FrameLayout.LayoutParams(buttonSize, buttonSize, Gravity.BOTTOM or Gravity.START))
-        val cross = TextView(this).apply {
-            text = "\u00D7"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(0xFF111111.toInt())
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFFFFFF.toInt()) }
-            contentDescription = "Close the floating button"
-            setOnClickListener {
-                scope.launch { app.settings.update { it.copy(floatingBubble = false) } }
-            }
-        }
-        val crossSize = (22 * density).toInt()
-        view.addView(cross, FrameLayout.LayoutParams(crossSize, crossSize, Gravity.TOP or Gravity.END))
+
+        val slop = 10 * density
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
         var dragged = false
-        button.setOnTouchListener { _, e ->
-            when (e.action) {
+        var holding = false      // long press happened: the close target is up
+        var overTarget = false
+        val loc = IntArray(2)
+        var originX = 0          // screen position minus window position (status bar etc.)
+        var originY = 0
+        var targetX = 0f         // centre of the close target on screen
+        var targetY = 0f
+
+        val longPressTask = Runnable {
+            holding = true
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            view.animate().scaleX(1.18f).scaleY(1.18f).setDuration(140).start()
+            showCloseTarget(wm)
+        }
+
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; dragged = false
+                    downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y
+                    dragged = false; holding = false; overTarget = false
+                    v.getLocationOnScreen(loc)
+                    originX = loc[0] - params.x
+                    originY = loc[1] - params.y
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start()
+                    handler.postDelayed(longPressTask, 450)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    if (abs(dx) + abs(dy) > 12 * density) dragged = true
+                    if (!dragged && abs(dx) + abs(dy) > slop) {
+                        dragged = true
+                        if (!holding) handler.removeCallbacks(longPressTask)
+                    }
                     if (dragged) {
                         params.x = startX + dx.toInt()
                         params.y = startY + dy.toInt()
-                        runCatching { wm.updateViewLayout(view, params) }
+                        if (holding) {
+                            // The X is placed by the system a moment after it is added: read where it ended up.
+                            val c = closeTarget
+                            if (c != null && c.width > 0) {
+                                c.getLocationOnScreen(loc)
+                                targetX = loc[0] + c.width / 2f
+                                targetY = loc[1] + c.height / 2f
+                            }
+                            val cx = params.x + originX + size / 2f
+                            val cy = params.y + originY + size / 2f
+                            val near = targetX > 0f && hypot(cx - targetX, cy - targetY) < 80 * density
+                            if (near && !overTarget) {
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                closeTarget?.animate()?.scaleX(1.25f)?.scaleY(1.25f)?.setDuration(120)?.start()
+                            } else if (!near && overTarget) {
+                                closeTarget?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120)?.start()
+                            }
+                            overTarget = near
+                            if (near) {
+                                // Pulled in by the X.
+                                params.x = (targetX - originX - size / 2f).toInt()
+                                params.y = (targetY - originY - size / 2f).toInt()
+                            }
+                        }
+                        runCatching { wm.updateViewLayout(v, params) }
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!dragged) {
-                    if (app.taskActive) app.requestStop()
-                    else startActivity(
-                        Intent(this, AssistOverlayActivity::class.java)
-                            .setAction(WakeService.ACTION_LISTEN)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longPressTask)
+                    val cancelled = e.actionMasked == MotionEvent.ACTION_CANCEL
+                    if (holding) {
+                        hideCloseTarget(wm)
+                        if (overTarget && !cancelled) {
+                            v.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(180).withEndAction {
+                                scope.launch { app.settings.update { it.copy(floatingBubble = false) } }
+                            }.start()
+                        } else {
+                            v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                            snapToSide(wm, v, params, size)
+                        }
+                    } else {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                        if (dragged) {
+                            snapToSide(wm, v, params, size)
+                        } else if (!cancelled) {
+                            v.performClick()
+                            if (app.taskActive) app.requestStop()
+                            else startActivity(
+                                Intent(this, AssistOverlayActivity::class.java)
+                                    .setAction(WakeService.ACTION_LISTEN)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
                 }
             }
             true
         }
         runCatching { wm.addView(view, params) }.onSuccess { bubble = view }
+    }
+
+    /** Lets the button glide to the nearest left or right edge after it is moved. */
+    private fun snapToSide(wm: WindowManager, view: View, params: WindowManager.LayoutParams, size: Int) {
+        val screen = resources.displayMetrics
+        val endX = if (params.x + size / 2 < screen.widthPixels / 2) 0 else screen.widthPixels - size
+        val endY = params.y.coerceIn(0, screen.heightPixels - size)
+        val startX = params.x
+        val startY = params.y
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                params.x = (startX + (endX - startX) * f).toInt()
+                params.y = (startY + (endY - startY) * f).toInt()
+                runCatching { wm.updateViewLayout(view, params) }
+            }
+            start()
+        }
+    }
+
+    /** A round dark X at the bottom centre, with a soft rim. Never takes touches. */
+    private fun showCloseTarget(wm: WindowManager): View {
+        closeTarget?.let { return it }
+        val density = resources.displayMetrics.density
+        val size = (68 * density).toInt()
+        val x = TextView(this).apply {
+            text = "×"
+            textSize = 34f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xCC1A1A22.toInt())
+                setStroke((2 * density).toInt(), 0x88FFFFFF.toInt())
+            }
+            alpha = 0f
+            scaleX = 0.6f
+            scaleY = 0.6f
+        }
+        val lp = WindowManager.LayoutParams(
+            size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (56 * density).toInt()
+        }
+        runCatching { wm.addView(x, lp) }.onSuccess {
+            closeTarget = x
+            x.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
+        }
+        return x
+    }
+
+    private fun hideCloseTarget(wm: WindowManager) {
+        val c = closeTarget ?: return
+        closeTarget = null
+        c.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(140)
+            .withEndAction { runCatching { wm.removeView(c) } }.start()
+    }
+
+    /**
+     * Shows a short pulsing ring where the assistant is about to tap, so you can see what it is doing
+     * (it never takes touches). Safe to call from any thread.
+     */
+    fun showTapRing(x: Float, y: Float) {
+        handler.post {
+            val wm = getSystemService(WindowManager::class.java)
+            val density = resources.displayMetrics.density
+            val size = (84 * density).toInt()
+            val ring = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0x2200D6FF)
+                    setStroke((3 * density).toInt(), 0xFF3B7BFF.toInt())
+                }
+                scaleX = 1.6f; scaleY = 1.6f; alpha = 0f
+            }
+            val lp = WindowManager.LayoutParams(
+                size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                this.x = (x - size / 2f).toInt()
+                this.y = (y - size / 2f).toInt()
+            }
+            if (runCatching { wm.addView(ring, lp) }.isFailure) return@post
+            ring.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).withEndAction {
+                ring.animate().alpha(0f).scaleX(0.7f).scaleY(0.7f).setDuration(380).withEndAction {
+                    runCatching { wm.removeView(ring) }
+                }.start()
+            }.start()
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {

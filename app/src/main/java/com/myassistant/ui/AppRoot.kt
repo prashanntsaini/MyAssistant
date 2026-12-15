@@ -52,7 +52,7 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
         }
     }
 
-    JarvisTheme {
+    AppTheme {
         BackHandler(enabled = screen != Screen.HOME) { up() }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {

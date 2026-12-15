@@ -20,6 +20,8 @@ object VisualColors {
 /** One short Hinglish line for the tool that is running, shown under the assistant's name. */
 object ToolStatus {
     fun line(tool: String): String = when (tool) {
+        "web_search" -> "Searching the web…"
+        "weather" -> "Checking the weather…"
         "open_app" -> "Opening app…"
         "open_url" -> "Opening link…"
         "youtube_search" -> "Searching YouTube…"

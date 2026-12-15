@@ -16,10 +16,19 @@ class ChatHistory(private val file: File? = null) {
 
     fun all(): List<Pair<String, String>> = items.toList()
 
+    /** What goes to the model: the last 4 exchanges in full, older ones shortened, so every request is smaller and faster. */
+    fun forModel(): List<Pair<String, String>> {
+        val list = items.toList()
+        return list.mapIndexed { i, (user, assistant) ->
+            if (i >= list.size - 4) user to assistant
+            else user.take(500) to (if (assistant.length > 450) assistant.take(450) + "..." else assistant)
+        }
+    }
+
     fun add(command: String, reply: String) {
         items.addLast(Attachment.strip(command) to reply)
         // Capped by count and size so free models are not overloaded.
-        while (items.size > 30 || (items.size > 1 && items.sumOf { it.first.length + it.second.length } > 16_000)) items.removeFirst()
+        while (items.size > 60 || (items.size > 1 && items.sumOf { it.first.length + it.second.length } > 40_000)) items.removeFirst()
         save()
     }
 

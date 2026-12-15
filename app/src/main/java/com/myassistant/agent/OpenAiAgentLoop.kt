@@ -1,5 +1,6 @@
 package com.myassistant.agent
 
+import com.myassistant.data.Lang
 import com.myassistant.data.Settings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,7 +29,7 @@ class OpenAiAgentLoop(
     ): String {
         val messages = JSONArray()
         messages.put(message("system", systemPrompt(settings) + "\nCall tools only through the tool-calling interface; never write tool calls or JSON in your reply."))
-        history.all().forEach { (user, assistant) ->
+        history.forModel().forEach { (user, assistant) ->
             messages.put(message("user", user))
             messages.put(message("assistant", assistant))
         }
@@ -47,6 +48,7 @@ class OpenAiAgentLoop(
 
         val toolDefs = openAiTools(tools.definitions())
         var steps = 0
+        var screenUsed = false
         val partial = StringBuilder()
         while (steps < MAX_STEPS) {
             val body = JSONObject()
@@ -58,7 +60,7 @@ class OpenAiAgentLoop(
             steps++
 
             val choices = response.optJSONArray("choices")
-            if (choices == null || choices.length() == 0) return "Empty reply. Please try again."
+            if (choices == null || choices.length() == 0) return Lang.pick("जवाब खाली आया, दोबारा कोशिश करो।", "Empty reply. Please try again.")
             val choice = choices.getJSONObject(0)
             val reply = choice.getJSONObject("message")
             val calls = reply.optJSONArray("tool_calls")
@@ -67,13 +69,18 @@ class OpenAiAgentLoop(
                 // Echo the calls back exactly as received (Gemini needs its hidden fields kept).
                 val content = if (reply.isNull("content")) "" else reply.optString("content", "")
                 messages.put(JSONObject().put("role", "assistant").put("content", content).put("tool_calls", calls))
-                for (i in 0 until calls.length()) {
+                val parsed = (0 until calls.length()).map { i ->
                     val call = calls.getJSONObject(i)
                     val function = call.getJSONObject("function")
-                    val name = function.getString("name")
                     val input = runCatching { JSONObject(function.optString("arguments", "{}").ifBlank { "{}" }) }
                         .getOrDefault(JSONObject())
-                    val result = tools.execute(name, input)
+                    Triple(call, function.getString("name"), input)
+                }
+                if (parsed.any { it.second in SCREEN_TOOLS }) screenUsed = true
+                val outcomes = runToolBatch(tools, parsed.map { it.second to it.third })
+                for (i in parsed.indices) {
+                    val (call, name, _) = parsed[i]
+                    val result = outcomes[i]
                     onAction("$name: ${if (result.ok) "done" else "failed"}")
                     messages.put(
                         JSONObject()
@@ -94,11 +101,10 @@ class OpenAiAgentLoop(
                 continue
             }
             val text = partial.toString().trim()
-            val final = text.ifEmpty { "Done." }
-            history.add(command, final)
-            return final
+            history.add(command, text.ifEmpty { "Done." })
+            return if (text.isEmpty() && screenUsed) "" else text.ifEmpty { "Done." }
         }
-        return "I could not finish this within $MAX_STEPS steps."
+        return Lang.pick("इतने स्टेप में यह पूरा नहीं हो पाया।", "I could not finish this within $MAX_STEPS steps.")
     }
 
     private fun message(role: String, text: String) = JSONObject().put("role", role).put("content", text)

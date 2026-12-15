@@ -82,6 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -179,7 +180,7 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surfaceContainerLow)))
             .systemBarsPadding()
             .imePadding()
     ) {
@@ -278,6 +279,7 @@ private fun TopBar(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        AssistantOrb(22.dp, modifier = Modifier.padding(start = 8.dp))
         TextButton(onClick = { open = true }, enabled = modelEnabled) {
             Text(selected.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Change model", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -333,32 +335,37 @@ private fun EmptyState(name: String, motion: Boolean, onPick: (String) -> Unit) 
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.Center
     ) {
+        AssistantOrb(68.dp, modifier = Modifier.popIn(motion))
+        Spacer(Modifier.height(22.dp))
         Text(
             greeting,
-            modifier = Modifier.popIn(motion),
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.SemiBold
+            modifier = Modifier.popIn(motion, 70),
+            style = MaterialTheme.typography.headlineLarge.copy(brush = Brush.linearGradient(AuroraColors)),
+            fontWeight = FontWeight.Bold
         )
         Text(
             "How can $name help?",
-            modifier = Modifier.popIn(motion, 70),
+            modifier = Modifier.popIn(motion, 120),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(26.dp))
         suggestions.forEachIndexed { i, item ->
             val touch = remember { MutableInteractionSource() }
             Surface(
                 onClick = { onPick(item.command) },
                 interactionSource = touch,
-                modifier = Modifier.popIn(motion, 140 + i * 70).fillMaxWidth().padding(bottom = 10.dp).pressBounce(touch, motion),
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Transparent,
+                modifier = Modifier.popIn(motion, 180 + i * 70).fillMaxWidth().padding(bottom = 10.dp).pressBounce(touch, motion),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                    Text(item.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).background(Brush.linearGradient(AuroraColors), CircleShape))
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text(item.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        Text(item.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -448,17 +455,18 @@ private fun AttachChip(file: Attachment, using: Boolean, enabled: Boolean, onRem
 @Composable
 private fun UserBubble(text: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
-            modifier = Modifier.widthIn(max = 300.dp)
+        Box(
+            Modifier
+                .widthIn(max = 300.dp)
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp))
+                .background(Brush.linearGradient(listOf(AuroraBlue, AuroraViolet)))
         ) {
             SelectionContainer {
                 Text(
                     text,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyLarge
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White
                 )
             }
         }
@@ -478,13 +486,16 @@ private fun AssistantText(text: String, at: Long, animate: Boolean) {
             }
         }
     }
-    Column(Modifier.fillMaxWidth()) {
-        SelectionContainer {
-            RichReply(text.take(shown))
-        }
-        if (shown >= text.length) {
-            SaveCodeButtons(text)
-            ReplyButtons(text)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AssistantOrb(26.dp, active = shown < text.length, modifier = Modifier.padding(top = 3.dp))
+        Column(Modifier.weight(1f)) {
+            SelectionContainer {
+                RichReply(text.take(shown))
+            }
+            if (shown >= text.length) {
+                SaveCodeButtons(text)
+                ReplyButtons(text)
+            }
         }
     }
 }
@@ -516,16 +527,26 @@ private fun RichReply(text: String) {
                 if (part.isNotBlank()) Text(part.trim(), style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
             } else {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        part.substringAfter('\n').trimEnd(),
-                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        softWrap = false
-                    )
+                    Column {
+                        Text(
+                            part.substringBefore('\n').trim().ifEmpty { "code" },
+                            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            part.substringAfter('\n').trimEnd(),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -567,16 +588,23 @@ private fun LiveTurn(state: HomeState) {
         state.question?.let {
             Text(it, style = MaterialTheme.typography.bodyLarge)
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (state.status == Status.THINKING) TypingDots() else PulseDot()
-            Text(
-                state.status.label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (state.status == Status.THINKING) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                AssistantOrb(26.dp, active = true, modifier = Modifier.padding(top = 2.dp))
+                ActivityIndicator(state.activity, state.status.label, Modifier.weight(1f))
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PulseDot()
+                Text(
+                    state.status.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -610,7 +638,7 @@ private fun PulseDot() {
         Modifier
             .size(10.dp)
             .graphicsLayer { alpha = dotAlpha }
-            .background(MaterialTheme.colorScheme.onSurface, CircleShape)
+            .background(MaterialTheme.colorScheme.primary, CircleShape)
     )
 }
 
@@ -653,7 +681,7 @@ private fun PulseRing() {
                 scaleY = s
                 alpha = 1f - progress
             }
-            .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
     )
 }
 
@@ -674,8 +702,10 @@ private fun ChatInput(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(30.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp
     ) {
         Row(Modifier.padding(start = 4.dp, end = 7.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onAttach, enabled = canAttach) {
@@ -685,8 +715,9 @@ private fun ChatInput(
                 value = typed,
                 onValueChange = onTyped,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Message") },
-                singleLine = true,
+                placeholder = { Text("Ask anything…") },
+                singleLine = false,
+                maxLines = 5,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
                 colors = TextFieldDefaults.colors(
@@ -722,7 +753,7 @@ private fun ChatInput(
                             .size(42.dp)
                             .pressBounce(touch, motion)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onSurface)
+                            .background(Brush.linearGradient(AuroraColors))
                             .clickable(
                                 interactionSource = touch,
                                 indication = androidx.compose.material3.ripple(),
@@ -734,7 +765,7 @@ private fun ChatInput(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        val on = MaterialTheme.colorScheme.surface
+                        val on = Color.White
                         when (m) {
                             InputMode.MIC -> Icon(
                                 painterResource(R.drawable.ic_mic),
