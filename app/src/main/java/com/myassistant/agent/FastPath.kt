@@ -101,6 +101,7 @@ class FastPath(private val tools: Tools) {
             onAction("$tool: ${if (result.ok) "done" else "failed"}")
             return result.message
         }
+        quick(text) { tool, input -> run(tool, input) }?.let { return it }
         calc.matchEntire(text)?.let { m ->
             return run("calculate", JSONObject().put("expression", m.groupValues[1].ifEmpty { m.groupValues[2] }))
         }
@@ -194,8 +195,170 @@ class FastPath(private val tools: Tools) {
         return null
     }
 
+
+    // ---- quick tasks: alarm, timer, reminder, volume, switches, lists, spending, water ----
+    // Everything here is anchored or short, so a long sentence still goes to the AI.
+
+    private val numWord = "(\\d+(?:\\.\\d+)?|aadha|adha|half|dedh|ek|do|teen|char|paanch|panch|chhe|saat|aath|nau|das|pandrah|bees|tees|chalis)"
+    private val unitWord = "(ghante|ghanta|ghantey|hours?|hrs?|घंटे|घंटा|minutes?|mins?|मिनट|seconds?|secs?|सेकंड)"
+    private val durRe = Regex("$numWord\\s*$unitWord")
+    private val relWord = Regex("(?:^|\\s)(?:baad|bad|mein|me|in|after|बाद|में)(?:\\s|$)")
+    private val numValues = mapOf(
+        "aadha" to 0.5, "adha" to 0.5, "half" to 0.5, "dedh" to 1.5, "ek" to 1.0, "do" to 2.0, "teen" to 3.0, "char" to 4.0,
+        "paanch" to 5.0, "panch" to 5.0, "chhe" to 6.0, "saat" to 7.0, "aath" to 8.0, "nau" to 9.0, "das" to 10.0,
+        "pandrah" to 15.0, "bees" to 20.0, "tees" to 30.0, "chalis" to 40.0
+    )
+    private val cancelWords = Regex("cancel|hata|delete|band|off|रद्द|हटा|batao|kab|kya|list|dikhao")
+    private val alarmWord = Regex("alarm|अलार्म")
+    private val timerWord = Regex("timer|टाइमर")
+    private val remindWord = Regex("yaad dila|remind|याद दिला")
+    private val clockRe = Regex("(?<![\\d.])(\\d{1,2})(?:[:.](\\d{2}))?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.|baje|बजे)?(?![\\d])")
+    private val everyDay = Regex("roz|daily|har din|everyday|every day|रोज|हर दिन")
+    private val weekdays = Regex("weekdays|somvar se shukravar|office wale din")
+    private val amWord = Regex("\\bam\\b|a\\.m\\.|subah|savere|morning|सुबह")
+    private val nightWord = Regex("raat|night|रात")
+    private val pmWord = Regex("\\bpm\\b|p\\.m\\.|shaam|sham|evening|dopahar|afternoon|शाम|दोपहर")
+
+    private val volumeCmd = Regex("^(?:volume|awaaz|awaz|आवाज़|आवाज|वॉल्यूम)(?: ko)? (full|max|mute|up|down|badhao|zyada karo|zyada kar do|kam karo|kam kar do|band karo|band kar do|\\d{1,3})(?: karo| kar do| percent|%)?$")
+    private val brightCmd = Regex("^(?:brightness|roshni|ब्राइटनेस)(?: ko)? (full|max|min|up|down|badhao|zyada karo|zyada kar do|kam karo|kam kar do|\\d{1,3})(?: karo| kar do| percent|%)?$")
+    private val switchCmd1 = Regex("^(wifi|wi-fi|bluetooth|dnd|do not disturb) (on|off|chalu|band)(?: karo| kar do)?$")
+    private val switchCmd2 = Regex("^(?:turn |switch )(on|off) (?:the )?(wifi|wi-fi|bluetooth|dnd|do not disturb)$")
+    private val listAdd1 = Regex("^(?:(shopping|todo|to do|to-do|grocery) list (?:me|mein|में)) (.+?) (?:add karo|add kar do|jodo|jod do|daalo|daal do|likh do|add)$")
+    private val listAdd2 = Regex("^(.+?) (?:ko )?(shopping|todo|to do|to-do|grocery) list (?:me|mein|में) (?:add karo|add kar do|jodo|jod do|daalo|daal do|likh do|add)$")
+    private val listAdd3 = Regex("^add (.+?) to (?:my |the )?(shopping|todo|to do|to-do|grocery) list$")
+    private val spend1 = Regex("^(.+?) (?:pe|par|mein|me) (\\d+(?:\\.\\d+)?) ?(?:rupaye|rupees|rs|rupay)? ?(?:kharch kiye|kharch kiya|kharch hue|kharch ho gaye|kharcha hua|kharcha kiya)$")
+    private val spend2 = Regex("^(\\d+(?:\\.\\d+)?) (?:rupaye|rupees|rs|rupay) (?:ka |ki |ke )?(.+?) (?:kharch kiye|kharch kiya|kharch hue|kharcha hua|kharcha kiya|le liya|liya)$")
+    private val spend3 = Regex("^spent (?:rs |₹)?(\\d+(?:\\.\\d+)?) (?:rupees )?(?:on|for) (.+)$")
+    private val waterCmd = Regex("^(?:maine )?$numWord glass(?:es)? (?:paani|pani|water)(?: piya| pi liya| pi li| piye)?(?: hai)?$")
+    private val remind1 = Regex("^(?:mujhe )?$numWord\\s*$unitWord (?:baad|bad|mein|me) (.+?) (?:yaad dila(?:na|o|do)?|remind(?: me)?)(?: karna| karo| kar do)?$")
+    private val remind2 = Regex("^remind me (?:in|after) $numWord\\s*$unitWord(?: to)? (.+)$")
+    private val remind3 = Regex("^(.+?) (?:ke liye )?$numWord\\s*$unitWord (?:baad|bad|mein|me) (?:yaad dila(?:na|o|do)?|remind(?: me)?)$")
+
+    private fun numberOf(word: String): Double? = word.toDoubleOrNull() ?: numValues[word]
+
+    private fun secondsOf(num: String, unit: String): Int? {
+        val n = numberOf(num) ?: return null
+        val factor = when {
+            unit.startsWith("g") || unit.startsWith("h") || unit.startsWith("घ") -> 3600
+            unit.startsWith("m") || unit.startsWith("मि") -> 60
+            else -> 1
+        }
+        return (n * factor).toInt().takeIf { it in 1..86_400 }
+    }
+
+    private fun durationIn(text: String): Int? {
+        val m = durRe.find(text) ?: return null
+        return secondsOf(m.groupValues[1], m.groupValues[2])
+    }
+
+    private fun levelWord(word: String): String = when (word) {
+        "full", "max" -> "max"
+        "min" -> "min"
+        "mute", "band karo", "band kar do" -> "mute"
+        "up", "badhao", "zyada karo", "zyada kar do" -> "up"
+        "down", "kam karo", "kam kar do" -> "down"
+        else -> word
+    }
+
+    /** The clock time the owner meant, as hour and minute. With no morning or evening word it picks the next one that comes. */
+    private fun clockOf(text: String): Pair<Int, Int>? {
+        val m = clockRe.find(text) ?: return null
+        val h = m.groupValues[1].toInt()
+        val min = m.groupValues[2].ifEmpty { "0" }.toInt()
+        if (h > 23 || min > 59) return null
+        if (h == 0 || h >= 13) return h to min
+        val twelve = h % 12
+        val am = amWord.containsMatchIn(text)
+        val night = nightWord.containsMatchIn(text)
+        val pm = pmWord.containsMatchIn(text)
+        return when {
+            am -> twelve to min
+            night -> (if (h in 6..11) h + 12 else twelve) to min
+            pm -> (twelve + 12) to min
+            else -> {
+                val now = java.util.Calendar.getInstance()
+                val nowMin = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+                val morning = twelve * 60 + min
+                val evening = (twelve + 12) * 60 + min
+                val wait1 = (morning - nowMin + 1440) % 1440
+                val wait2 = (evening - nowMin + 1440) % 1440
+                (if (wait1 <= wait2) twelve else twelve + 12) to min
+            }
+        }
+    }
+
+    private suspend fun quick(text: String, run: suspend (String, JSONObject) -> String): String? {
+        val short = text.length <= 70 && text.split(" ").size <= 12 && !joiner.containsMatchIn(text)
+
+        if (short && alarmWord.containsMatchIn(text) && !cancelWords.containsMatchIn(text)) {
+            val relative = durationIn(text)
+            val moment = if (relative != null && relWord.containsMatchIn(text)) {
+                val at = java.util.Calendar.getInstance().apply { add(java.util.Calendar.SECOND, relative) }
+                at.get(java.util.Calendar.HOUR_OF_DAY) to at.get(java.util.Calendar.MINUTE)
+            } else if (relative == null) clockOf(text) else null
+            if (moment != null) {
+                val days = when {
+                    everyDay.containsMatchIn(text) -> "daily"
+                    weekdays.containsMatchIn(text) -> "weekdays"
+                    else -> ""
+                }
+                return run("set_alarm", JSONObject().put("hour", moment.first).put("minute", moment.second).put("days", days))
+            }
+        }
+        if (short && timerWord.containsMatchIn(text) && !cancelWords.containsMatchIn(text)) {
+            val seconds = durationIn(text)
+            if (seconds != null) return run("set_timer", JSONObject().put("seconds", seconds))
+        }
+        if (short && remindWord.containsMatchIn(text)) {
+            var what: String? = null
+            var seconds: Int? = null
+            remind1.matchEntire(text)?.let { seconds = secondsOf(it.groupValues[1], it.groupValues[2]); what = it.groupValues[3] }
+            if (what == null) remind2.matchEntire(text)?.let { seconds = secondsOf(it.groupValues[1], it.groupValues[2]); what = it.groupValues[3] }
+            if (what == null) remind3.matchEntire(text)?.let { seconds = secondsOf(it.groupValues[2], it.groupValues[3]); what = it.groupValues[1] }
+            val label = what?.trim().orEmpty()
+            val secs = seconds
+            if (label.isNotEmpty() && secs != null) {
+                return run("create_reminder", JSONObject().put("text", label).put("in_minutes", maxOf(1, (secs + 59) / 60)))
+            }
+        }
+
+        volumeCmd.matchEntire(text)?.let {
+            return run("toggle_setting", JSONObject().put("setting", "volume").put("value", levelWord(it.groupValues[1])))
+        }
+        brightCmd.matchEntire(text)?.let {
+            return run("toggle_setting", JSONObject().put("setting", "brightness").put("value", levelWord(it.groupValues[1])))
+        }
+        fun switchName(raw: String) = when (raw) {
+            "wi-fi" -> "wifi"
+            "do not disturb" -> "dnd"
+            else -> raw
+        }
+        switchCmd1.matchEntire(text)?.let {
+            val value = if (it.groupValues[2] in onWords) "on" else "off"
+            return run("toggle_setting", JSONObject().put("setting", switchName(it.groupValues[1])).put("value", value))
+        }
+        switchCmd2.matchEntire(text)?.let {
+            return run("toggle_setting", JSONObject().put("setting", switchName(it.groupValues[2])).put("value", it.groupValues[1]))
+        }
+
+        fun listName(raw: String) = if (raw == "shopping" || raw == "grocery") "shopping" else "todo"
+        listAdd1.matchEntire(text)?.let { return run("add_list_item", JSONObject().put("list", listName(it.groupValues[1])).put("item", it.groupValues[2])) }
+        listAdd2.matchEntire(text)?.let { return run("add_list_item", JSONObject().put("list", listName(it.groupValues[2])).put("item", it.groupValues[1])) }
+        listAdd3.matchEntire(text)?.let { return run("add_list_item", JSONObject().put("list", listName(it.groupValues[2])).put("item", it.groupValues[1])) }
+
+        spend1.matchEntire(text)?.let { return run("add_expense", JSONObject().put("amount", it.groupValues[2].toDouble()).put("what", it.groupValues[1])) }
+        spend2.matchEntire(text)?.let { return run("add_expense", JSONObject().put("amount", it.groupValues[1].toDouble()).put("what", it.groupValues[2])) }
+        spend3.matchEntire(text)?.let { return run("add_expense", JSONObject().put("amount", it.groupValues[1].toDouble()).put("what", it.groupValues[2])) }
+        waterCmd.matchEntire(text)?.let { m ->
+            val glasses = numberOf(m.groupValues[1])?.toInt()
+            if (glasses != null && glasses in 1..20) return run("water_log", JSONObject().put("glasses", glasses))
+        }
+        return null
+    }
+
     private fun normalize(raw: String): String {
-        var t = raw.lowercase().trim().trimEnd('.', '!', '?', '।', ',').replace(Regex("\\s+"), " ")
+        // Known mistypings and mishearings first (krdo = kar do, nhi = nahi), so the rules below still match.
+        var t = com.myassistant.data.Dictionary.canon(raw).lowercase().trim().trimEnd('.', '!', '?', '।', ',').replace(Regex("\\s+"), " ")
         while (true) {
             val stripped = filler.replace(t, "")
             if (stripped == t) break

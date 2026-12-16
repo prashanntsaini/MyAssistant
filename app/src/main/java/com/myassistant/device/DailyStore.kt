@@ -205,7 +205,8 @@ class DailyStore(private val context: Context) {
             if (next.isBefore(now)) next = date.withYear(now.year + 1)
             name to java.time.temporal.ChronoUnit.DAYS.between(now, next)
         }.sortedBy { it.second }.take(10).toList()
-        return ok(if (list.isEmpty()) "No dates saved." else list.joinToString("; ") { "${it.first}: in ${it.second} days" })
+        return ok(if (list.isEmpty()) "No dates saved. Tell me a name and a date, like: Mom's birthday is 12 May."
+            else list.joinToString("; ") { "${it.first}: in ${it.second} days" })
     }
 
     @Synchronized

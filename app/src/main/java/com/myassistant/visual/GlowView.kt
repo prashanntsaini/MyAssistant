@@ -22,6 +22,8 @@ import android.view.Choreographer
 import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import com.myassistant.data.GlowPalette
 import com.myassistant.data.GlowStyle
 import kotlin.math.cos
 import kotlin.math.exp
@@ -50,8 +52,10 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private val violet = Color.rgb(160, 70, 255)
     private val pink = Color.rgb(64, 242, 166)     // mint
 
-    private val blobColors = intArrayOf(green, blue, violet, yellow, red, pink)
-    private val rainbow = intArrayOf(green, blue, violet, yellow, red, pink, green)
+    // Listening, thinking and speaking colours from Settings > Look. They start as Aurora and are replaced on the first frame.
+    private var blobColors = intArrayOf(green, blue, violet, yellow, red, pink)
+    private var rainbow = intArrayOf(green, blue, violet, yellow, red, pink, green)
+    private var paletteSeen = -1
     private val piF = Math.PI.toFloat()
 
     // Smoothed animation values.
@@ -91,8 +95,8 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     private val rect = RectF()
     private val localMatrix = Matrix()
 
-    // Unit-size gradients (centre 0,0 and radius 1): scaled and moved with the canvas, so they never change.
-    private val blobShaders = Array(6) { i ->
+    // Unit-size gradients (centre 0,0 and radius 1): scaled and moved with the canvas. Rebuilt when the colours change.
+    private fun buildBlobShaders() = Array(6) { i ->
         RadialGradient(
             0f, 0f, 1f,
             intArrayOf(withAlpha(blobColors[i], 255), withAlpha(blobColors[i], 205), withAlpha(blobColors[i], 0)),
@@ -100,12 +104,14 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
             Shader.TileMode.CLAMP
         )
     }
-    private val orbGlowShader = RadialGradient(
+    private fun buildOrbShader() = RadialGradient(
         0f, 0f, 1f,
-        intArrayOf(withAlpha(violet, 235), withAlpha(blue, 120), withAlpha(blue, 0)),
+        intArrayOf(withAlpha(blobColors[1], 235), withAlpha(blobColors[0], 120), withAlpha(blobColors[0], 0)),
         floatArrayOf(0f, 0.5f, 1f),
         Shader.TileMode.CLAMP
     )
+    private var blobShaders = buildBlobShaders()
+    private var orbGlowShader = buildOrbShader()
 
     // Gradients that depend on the size of the view.
     private var waveShader: LinearGradient? = null
@@ -182,16 +188,42 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
+        buildSizeGradients(w, h)
+    }
+
+    /** The colour choice changed: rebuild everything that was made from the old colours. */
+    private fun applyPalette() {
+        val c = visual.palette
+        if (c.size < 3) return
+        paletteSeen = visual.paletteVersion
+        blobColors = intArrayOf(c[0], c[1], c[2], c[0], c[1], c[2])
+        rainbow = intArrayOf(c[0], c[1], c[2], c[0])
+        blobShaders = buildBlobShaders()
+        orbGlowShader = buildOrbShader()
+        agsl?.setColors(c)
+        agslEdge?.setColors(c)
+        if (width > 0 && height > 0) buildSizeGradients(width, height)
+        invalidate()
+    }
+
+    private fun buildSizeGradients(w: Int, h: Int) {
         val fw = w.toFloat()
         val fh = h.toFloat()
-        waveShader = LinearGradient(0f, 0f, fw, 0f, rainbow, null, Shader.TileMode.MIRROR)
-        edgeSweep = SweepGradient(fw / 2f, fh / 2f, rainbow, null)
+        val listenColor = blobColors[0]
+        val speakColor = blobColors[2]
+        waveShader = LinearGradient(
+            0f, 0f, fw, 0f,
+            intArrayOf(ColorUtils.blendARGB(speakColor, Color.WHITE, 0.35f), speakColor, ColorUtils.blendARGB(speakColor, Color.WHITE, 0.35f)),
+            null, Shader.TileMode.CLAMP
+        )
+        val cyanEdge = intArrayOf(ColorUtils.blendARGB(listenColor, Color.WHITE, 0.3f), listenColor, ColorUtils.blendARGB(listenColor, Color.WHITE, 0.3f))
+        edgeSweep = SweepGradient(fw / 2f, fh / 2f, cyanEdge, null)
         orbX = fw / 2f
         orbY = fh - 210f * density
         orbSweep = SweepGradient(orbX, orbY, rainbow, null)
         scrimShader = LinearGradient(
             0f, fh * 0.40f, 0f, fh,
-            Color.argb(0, 0, 0, 0), Color.argb(170, 0, 0, 0), Shader.TileMode.CLAMP
+            Color.argb(0, 0, 0, 0), Color.argb(72, 0, 0, 0), Shader.TileMode.CLAMP
         )
         flashShader = LinearGradient(
             0f, fh * 0.62f, 0f, fh,
@@ -209,6 +241,7 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
 
     private fun onFrame(nanos: Long) {
         if (!running) return
+        if (visual.paletteVersion != paletteSeen) applyPalette()
         val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
         lastNanos = nanos
         update(dt)
@@ -261,8 +294,8 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val vis = mixVisible
-        // 0.3..1.0 in Settings becomes about 0.76..1.25, so even the default looks much stronger than before.
-        val gain = 0.55f + 0.7f * visual.intensity
+        // Settings 0.3..1.0 stays a thin light, not a full RGB frame. 80% is about half of the old brightness.
+        val gain = 0.32f + 0.38f * visual.intensity
         if (vis > 0.01f) {
             drawScrim(canvas, w, h, vis)
             when (visual.style) {
@@ -291,38 +324,34 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
             canvas.drawRect(0f, h * 0.40f, w, h, scrimPaint)
         } else {
             scrimPaint.shader = null
-            scrimPaint.color = Color.argb((a * 64f).toInt().coerceIn(0, 255), 0, 0, 0)
+            scrimPaint.color = Color.argb((a * 28f).toInt().coerceIn(0, 255), 0, 0, 0)
             canvas.drawRect(0f, 0f, w, h, scrimPaint)
         }
     }
 
     // ---- listening: rainbow rising from the bottom ----
 
+    /** Listening: one soft cyan pool at the bottom, not a rainbow. */
     private fun drawBottom(canvas: Canvas, w: Float, h: Float, alpha: Float) {
         if (alpha < 0.01f) return
         val shader = agsl
         if (shader != null && !agslFailed) {
             try {
-                shader.draw(canvas, w, h, h * 0.46f, time, level, alpha, false, density, visual.intensity)
+                shader.draw(canvas, w, h, h * 0.55f, time, level, alpha * 0.65f, false, density, visual.intensity, 1f, 0f, 0f)
                 return
             } catch (e: Throwable) {
                 agslFailed = true
             }
         }
-        val rise = h * 0.09f + level * h * 0.22f
-        for (i in 0 until 6) {
-            val phase = i * 1.05f
-            val cx = w * (0.08f + 0.168f * i) + sin(time * (0.7f + 0.13f * i) + phase) * w * 0.10f
-            val rx = w * (0.26f + 0.05f * sin(time * 0.9f + phase))
-            val ry = rise * (0.85f + 0.15f * sin(time * 1.4f + phase))
-            blobPaint.shader = blobShaders[i]
-            blobPaint.alpha = (255f * alpha).toInt().coerceIn(0, 255)
-            canvas.save()
-            canvas.translate(cx, h)
-            canvas.scale(rx, ry)
-            canvas.drawCircle(0f, 0f, 1f, blobPaint)
-            canvas.restore()
-        }
+        blobPaint.shader = blobShaders[0]
+        blobPaint.alpha = (150f * alpha).toInt().coerceIn(0, 255)
+        val rx = w * 0.62f
+        val ry = h * (0.10f + 0.08f * level)
+        canvas.save()
+        canvas.translate(w / 2f, h)
+        canvas.scale(rx, ry)
+        canvas.drawCircle(0f, 0f, 1f, blobPaint)
+        canvas.restore()
     }
 
     // ---- speaking: a smooth multi-colour waveform ----
@@ -349,11 +378,11 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
         localMatrix.setTranslate(-w * ((time * 0.12f) % 1f), 0f)
         shader.setLocalMatrix(localMatrix)
         wavePaint.shader = shader
-        wavePaint.strokeWidth = 16f * density
-        wavePaint.alpha = (alpha * 90f).toInt().coerceIn(0, 255)
+        wavePaint.strokeWidth = 7f * density
+        wavePaint.alpha = (alpha * 70f).toInt().coerceIn(0, 255)
         canvas.drawPath(path, wavePaint)
-        wavePaint.strokeWidth = 8f * density
-        wavePaint.alpha = (alpha * 170f).toInt().coerceIn(0, 255)
+        wavePaint.strokeWidth = 3.2f * density
+        wavePaint.alpha = (alpha * 200f).toInt().coerceIn(0, 255)
         canvas.drawPath(path, wavePaint)
         wavePaint.strokeWidth = 3f * density
         wavePaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
@@ -402,14 +431,17 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
         if (shader != null && !agslFailed) {
             try {
                 val driven = (level + 0.15f * think * (0.5f + 0.5f * sin(time * 4.5f))).coerceIn(0f, 1f)
-                shader.draw(canvas, w, h, 0f, time * (1f + 1.5f * think), driven, alpha, true, density, visual.intensity)
+                shader.draw(
+                    canvas, w, h, 0f, time * (0.55f + 0.35f * think), driven, alpha * 0.72f, true,
+                    density, visual.intensity, mixListen, mixThink, mixSpeak
+                )
                 return
             } catch (e: Throwable) {
                 agslFailed = true
             }
         }
         val sweep = edgeSweep ?: return
-        val base = (8f + 12f * level) * density * pulse * (0.7f + 0.3f * visual.intensity)
+        val base = (2.2f + 3.4f * level) * density * pulse * (0.75f + 0.25f * visual.intensity)
         val corner = 44f * density
         localMatrix.setRotate(time * (40f + 110f * think), w / 2f, h / 2f)
         sweep.setLocalMatrix(localMatrix)
@@ -434,11 +466,16 @@ class GlowView(context: Context, private val visual: AssistantVisual) : View(con
 
     // ---- error or STOP: a short red-orange flash that fades out ----
 
+    /** A thin red edge, then it fades. Not a white wash over the screen. */
     private fun drawFlash(canvas: Canvas, w: Float, h: Float, alpha: Float) {
-        val shader = flashShader ?: return
-        flashPaint.shader = shader
-        flashPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-        canvas.drawRect(0f, h * 0.62f, w, h, flashPaint)
+        edgePaint.shader = null
+        edgePaint.maskFilter = null
+        edgePaint.color = Color.rgb(255, 84, 78)
+        edgePaint.strokeWidth = 3f * density
+        edgePaint.alpha = (alpha * 220f).toInt().coerceIn(0, 255)
+        val half = edgePaint.strokeWidth / 2f
+        rect.set(half, half, w - half, h - half)
+        canvas.drawRoundRect(rect, 44f * density, 44f * density, edgePaint)
     }
 }
 
@@ -450,11 +487,22 @@ internal class AgslGlow {
 
     init {
         paint.shader = agsl
+        setColors(GlowPalette.AURORA.colors(0f))
+    }
+
+    /** Listening, thinking and speaking colours, as three ARGB ints. */
+    fun setColors(c: IntArray) {
+        fun put(name: String, color: Int) =
+            agsl.setFloatUniform(name, Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f)
+        put("uListenC", c[0])
+        put("uThinkC", c[1])
+        put("uSpeakC", c[2])
     }
 
     fun draw(
         canvas: Canvas, w: Float, h: Float, top: Float, time: Float,
-        level: Float, alpha: Float, edge: Boolean, density: Float, intensity: Float
+        level: Float, alpha: Float, edge: Boolean, density: Float, intensity: Float,
+        listen: Float, think: Float, speak: Float
     ) {
         agsl.setFloatUniform("uSize", w, h)
         agsl.setFloatUniform("uTime", time)
@@ -462,7 +510,10 @@ internal class AgslGlow {
         agsl.setFloatUniform("uAlpha", alpha.coerceIn(0f, 1f))
         agsl.setFloatUniform("uEdge", if (edge) 1f else 0f)
         agsl.setFloatUniform("uDensity", density)
-        agsl.setFloatUniform("uGain", 0.55f + 0.7f * intensity.coerceIn(0.3f, 1f))
+        agsl.setFloatUniform("uGain", 0.32f + 0.38f * intensity.coerceIn(0.3f, 1f))
+        agsl.setFloatUniform("uListen", listen.coerceIn(0f, 1f))
+        agsl.setFloatUniform("uThink", think.coerceIn(0f, 1f))
+        agsl.setFloatUniform("uSpeak", speak.coerceIn(0f, 1f))
         canvas.drawRect(0f, top, w, h, paint)
     }
 
@@ -475,22 +526,21 @@ uniform float uAlpha;
 uniform float uEdge;
 uniform float uDensity;
 uniform float uGain;
+uniform float uListen;
+uniform float uThink;
+uniform float uSpeak;
+uniform float3 uListenC;
+uniform float3 uThinkC;
+uniform float3 uSpeakC;
 
-float3 pal(float x) {
-    x = fract(x) * 6.0;
-    float3 c0 = float3(0.00, 0.84, 1.00);
-    float3 c1 = float3(0.18, 0.38, 1.00);
-    float3 c2 = float3(0.63, 0.27, 1.00);
-    float3 c3 = float3(1.00, 0.25, 0.63);
-    float3 c4 = float3(1.00, 0.59, 0.20);
-    float3 c5 = float3(0.25, 0.95, 0.65);
-    float3 r = mix(c0, c1, smoothstep(0.0, 1.0, x));
-    r = mix(r, c2, smoothstep(1.0, 2.0, x));
-    r = mix(r, c3, smoothstep(2.0, 3.0, x));
-    r = mix(r, c4, smoothstep(3.0, 4.0, x));
-    r = mix(r, c5, smoothstep(4.0, 5.0, x));
-    r = mix(r, c0, smoothstep(5.0, 6.0, x));
-    return r;
+float3 stateColor(float ang) {
+    float w = max(uListen + uThink + uSpeak, 0.001);
+    float3 listenC = uListenC;
+    float3 thinkC = uThinkC;
+    float3 speakC = uSpeakC;
+    float3 col = (listenC * uListen + thinkC * uThink + speakC * uSpeak) / w;
+    float breath = 0.94 + 0.06 * sin(uTime * 1.5 + ang);
+    return col * breath;
 }
 
 half4 main(float2 p) {
@@ -505,25 +555,24 @@ half4 main(float2 p) {
         float sd = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
         float d = max(-sd, 0.0);
         float ang = atan(p.y - 0.5 * uSize.y, p.x - 0.5 * uSize.x);
-        float wob = 1.0 + 0.22 * sin(ang * 3.0 + uTime * 2.0) + 0.12 * sin(ang * 5.0 - uTime * 1.4);
-        float width = (26.0 + 40.0 * uLevel) * uDensity * uGain * wob;
+        float width = (7.0 + 9.0 * uLevel) * uDensity * uGain;
         float bloom = exp(-d / (width * 0.55));
-        float body = exp(-d / (width * 0.22));
-        core = exp(-d / (width * 0.07));
-        a = clamp(bloom * 0.90 + body * 1.00 + core * 0.85, 0.0, 1.0);
-        hue = ang / 6.2831853 + uTime * 0.09 + d / (uSize.x * 2.0);
+        float body = exp(-d / (width * 0.28));
+        core = exp(-d / (width * 0.10));
+        a = clamp(bloom * 0.55 + body * 0.70 + core * 0.45, 0.0, 1.0);
+        hue = ang;
     } else {
         float fromBottom = 1.0 - uv.y;
-        float rise = (0.10 + 0.26 * uLevel) * uGain;
-        float warp = sin(uv.x * 6.0 + uTime * 1.3) * 0.032 + sin(uv.x * 11.0 - uTime * 0.9) * 0.020;
-        float d = max(fromBottom - warp * (0.5 + uLevel), 0.0);
+        float rise = (0.08 + 0.12 * uLevel) * uGain;
+        float warp = sin(uv.x * 5.0 + uTime * 1.1) * 0.018;
+        float d = max(fromBottom - warp, 0.0);
         float t = clamp(d / rise, 0.0, 1.0);
         float fall = 1.0 - smoothstep(0.0, 1.0, t);
-        a = clamp(fall * fall * 1.25 + fall * 0.25, 0.0, 1.0);
-        core = exp(-d / (0.012 + 0.02 * uLevel)) * 0.8;
-        hue = uv.x * 0.85 + uTime * 0.07 + sin(uv.y * 4.0 + uTime * 0.6) * 0.06;
+        a = clamp(fall * fall * 0.85, 0.0, 1.0);
+        core = exp(-d / (0.02 + 0.02 * uLevel)) * 0.35;
+        hue = 0.0;
     }
-    float3 col = pal(hue);
+    float3 col = stateColor(hue);
     // Hot, near-white centre of the light, like a real glow.
     col = mix(col, float3(1.0), clamp(core * 0.45, 0.0, 0.6));
     col = min(col * (1.0 + 0.25 * uGain), float3(1.0));

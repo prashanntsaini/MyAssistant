@@ -26,6 +26,28 @@ enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDG
 enum class ActionSpeed(val label: String, val factor: Float) { SLOW("Slow", 1.8f), NORMAL("Normal", 1.0f), FAST("Fast", 0.5f) }
 enum class VisualTheme(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 
+/** Colours of the glow and card for listening, thinking and speaking. Chosen in Settings > Look. */
+enum class GlowPalette(val label: String, val listen: Int, val think: Int, val speak: Int) {
+    AURORA("Aurora", 0xFF59D1FF.toInt(), 0xFFFFA847.toInt(), 0xFFFFBD94.toInt()),
+    SUNSET("Sunset", 0xFFFF8A65.toInt(), 0xFFFFD54F.toInt(), 0xFFFF6FA8.toInt()),
+    OCEAN("Ocean", 0xFF4FC3F7.toInt(), 0xFF5C7CFA.toInt(), 0xFF2EE6C5.toInt()),
+    FOREST("Forest", 0xFF69F0AE.toInt(), 0xFFD4E157.toInt(), 0xFF80CBC4.toInt()),
+    VIOLET("Violet", 0xFFB388FF.toInt(), 0xFFFF80AB.toInt(), 0xFFE1BEE7.toInt()),
+    MONO("White", 0xFFFFFFFF.toInt(), 0xFFE0E0E0.toInt(), 0xFFF5F5F5.toInt()),
+    CUSTOM("Custom", 0, 0, 0);
+
+    /** Listening, thinking and speaking colours. Custom is made from one hue (0..360). */
+    fun colors(hue: Float): IntArray {
+        if (this != CUSTOM) return intArrayOf(listen, think, speak)
+        fun tone(h: Float, saturation: Float): Int =
+            android.graphics.Color.HSVToColor(floatArrayOf(((h % 360f) + 360f) % 360f, saturation, 1f))
+        return intArrayOf(tone(hue, 0.55f), tone(hue + 40f, 0.7f), tone(hue - 40f, 0.45f))
+    }
+}
+
+/** Whether the glow and card show while Mevora itself is on screen. Over other apps they always show. */
+enum class InAppGlow(val label: String) { BRIEF("First 2 seconds"), ALWAYS("Always"), OFF("Never") }
+
 /** Which wake word engine listens in the background. OFFLINE needs no account or key. */
 enum class WakeEngineType(val label: String) { OFFLINE("Offline (no key)"), PICOVOICE("Picovoice (needs key)") }
 
@@ -45,6 +67,15 @@ data class Settings(
     val allowedApps: Set<String> = UiPolicy.defaultAllowed,
     /** Keep listening after each command. */
     val handsFree: Boolean = true,
+    /** Simple commands (alarm, timer, reminder, volume, lists, spending...) run at once from rules, with no AI wait. */
+    val quickTasks: Boolean = true,
+    /** Quick tasks are confirmed on screen only, without speaking. */
+    val quickQuiet: Boolean = true,
+    /** Quick tasks run in the background: no glow, no speaking, only a small toast. */
+    val quickBackground: Boolean = true,
+    /** A small AI model on this phone decides simple commands by itself. Needs a model file. */
+    val onDeviceAi: Boolean = false,
+    val onDeviceModelPath: String = "",
     /** The small floating button over other apps. Off until the owner turns it on; it has a cross to close it. */
     val floatingBubble: Boolean = false,
     /** Screen control in every app except sensitive ones. */
@@ -80,6 +111,9 @@ data class Settings(
     /** Phase 7A "Look": the colourful assistant screen. */
     val glowStyle: GlowStyle = GlowStyle.BOTTOM_GLOW,
     val glowIntensity: Float = 0.8f,
+    val glowPalette: GlowPalette = GlowPalette.AURORA,
+    val glowHue: Float = 200f,
+    val inAppGlow: InAppGlow = InAppGlow.BRIEF,
     /** Off means reduced motion: the glow still follows your voice but flows very slowly. */
     val visualAnimations: Boolean = true,
     val showWords: Boolean = true,
@@ -127,7 +161,7 @@ const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
 /** Voices the Live API offers. */
 val LIVE_VOICES = listOf("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
 
-/** The Aapar Group server that holds the API keys. Only the address is here; each person's token is typed in Settings. */
+/** The Apaar Group server that holds the API keys. Only the address is here; each person's token is typed in Settings. */
 const val DEFAULT_SERVER_URL = "https://myassistant-po31.onrender.com"
 
 /** Stands in for an API key when the server holds the real keys. It is never sent anywhere. */
@@ -147,6 +181,11 @@ class SettingsStore(private val context: Context) {
         val disabledProviders = stringSetPreferencesKey("disabled_providers")
         val allowedApps = stringSetPreferencesKey("allowed_apps")
         val handsFree = booleanPreferencesKey("hands_free")
+        val quickTasks = booleanPreferencesKey("quick_tasks")
+        val quickQuiet = booleanPreferencesKey("quick_quiet")
+        val quickBackground = booleanPreferencesKey("quick_background")
+        val onDeviceAi = booleanPreferencesKey("on_device_ai")
+        val onDeviceModelPath = stringPreferencesKey("on_device_model_path")
         val floatingBubble = booleanPreferencesKey("floating_bubble")
         val controlAll = booleanPreferencesKey("control_all")
         val dmCap = intPreferencesKey("dm_cap")
@@ -170,6 +209,9 @@ class SettingsStore(private val context: Context) {
         val proxyUrl = stringPreferencesKey("proxy_url")
         val glowStyle = stringPreferencesKey("glow_style")
         val glowIntensity = floatPreferencesKey("glow_intensity")
+        val glowPalette = stringPreferencesKey("glow_palette")
+        val glowHue = floatPreferencesKey("glow_hue")
+        val inAppGlow = stringPreferencesKey("in_app_glow")
         val visualAnimations = booleanPreferencesKey("visual_animations")
         val showWords = booleanPreferencesKey("show_words")
         val visualTheme = stringPreferencesKey("visual_theme")
@@ -194,6 +236,11 @@ class SettingsStore(private val context: Context) {
             disabledProviders = p[Keys.disabledProviders] ?: d.disabledProviders,
             allowedApps = p[Keys.allowedApps] ?: d.allowedApps,
             handsFree = p[Keys.handsFree] ?: d.handsFree,
+            quickTasks = p[Keys.quickTasks] ?: d.quickTasks,
+            quickQuiet = p[Keys.quickQuiet] ?: d.quickQuiet,
+            quickBackground = p[Keys.quickBackground] ?: d.quickBackground,
+            onDeviceAi = p[Keys.onDeviceAi] ?: d.onDeviceAi,
+            onDeviceModelPath = p[Keys.onDeviceModelPath] ?: d.onDeviceModelPath,
             floatingBubble = p[Keys.floatingBubble] ?: d.floatingBubble,
             controlAll = p[Keys.controlAll] ?: d.controlAll,
             dmCap = p[Keys.dmCap] ?: d.dmCap,
@@ -217,6 +264,9 @@ class SettingsStore(private val context: Context) {
             proxyUrl = p[Keys.proxyUrl] ?: d.proxyUrl,
             glowStyle = GlowStyle.entries.firstOrNull { it.name == p[Keys.glowStyle] } ?: d.glowStyle,
             glowIntensity = p[Keys.glowIntensity] ?: d.glowIntensity,
+            glowPalette = GlowPalette.entries.firstOrNull { it.name == p[Keys.glowPalette] } ?: d.glowPalette,
+            glowHue = p[Keys.glowHue] ?: d.glowHue,
+            inAppGlow = InAppGlow.entries.firstOrNull { it.name == p[Keys.inAppGlow] } ?: d.inAppGlow,
             visualAnimations = p[Keys.visualAnimations] ?: d.visualAnimations,
             showWords = p[Keys.showWords] ?: d.showWords,
             visualTheme = VisualTheme.entries.firstOrNull { it.name == p[Keys.visualTheme] } ?: d.visualTheme,
@@ -241,6 +291,11 @@ class SettingsStore(private val context: Context) {
             p[Keys.disabledProviders] = s.disabledProviders
             p[Keys.allowedApps] = s.allowedApps
             p[Keys.handsFree] = s.handsFree
+            p[Keys.quickTasks] = s.quickTasks
+            p[Keys.quickQuiet] = s.quickQuiet
+            p[Keys.quickBackground] = s.quickBackground
+            p[Keys.onDeviceAi] = s.onDeviceAi
+            p[Keys.onDeviceModelPath] = s.onDeviceModelPath
             p[Keys.floatingBubble] = s.floatingBubble
             p[Keys.controlAll] = s.controlAll
             p[Keys.dmCap] = s.dmCap
@@ -264,6 +319,9 @@ class SettingsStore(private val context: Context) {
             p[Keys.proxyUrl] = s.proxyUrl.trim()
             p[Keys.glowStyle] = s.glowStyle.name
             p[Keys.glowIntensity] = s.glowIntensity
+            p[Keys.glowPalette] = s.glowPalette.name
+            p[Keys.glowHue] = s.glowHue
+            p[Keys.inAppGlow] = s.inAppGlow.name
             p[Keys.visualAnimations] = s.visualAnimations
             p[Keys.showWords] = s.showWords
             p[Keys.visualTheme] = s.visualTheme.name

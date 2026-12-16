@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -47,12 +48,16 @@ fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermission
                 else -> Page("Life") { LifeTab() }
             }
         }
-        if (!keyboard) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        if (!keyboard) NavigationBar(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).glass(RoundedCornerShape(28.dp), strong = true),
+            containerColor = Color.Transparent,
+            tonalElevation = 0.dp
+        ) {
             tabs.forEachIndexed { i, (name, icon) ->
                 NavigationBarItem(
                     selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) },
                     label = { Text(name, maxLines = 1) }, alwaysShowLabel = true,
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
                 )
             }
         }
@@ -62,7 +67,7 @@ fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermission
 @Composable
 internal fun Page(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding()
+        Modifier.fillMaxSize().systemBarsPadding().imePadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -74,9 +79,9 @@ internal fun Page(title: String, content: @Composable ColumnScope.() -> Unit) {
 @Composable
 internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
-        Modifier.fillMaxWidth().popIn(true),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = RoundedCornerShape(18.dp)
+        Modifier.fillMaxWidth().popIn(true).glass(RoundedCornerShape(20.dp)),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        shape = RoundedCornerShape(20.dp)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -107,17 +112,15 @@ private fun TodayTab(ask: (String) -> Unit) {
             Triple("Promises due", promises, "What promises are due?")
         ).filter { it.second.isNotBlank() }
         val day = listOf(
-            "Spending" to life.safeToSpend().message,
             "Classes" to more.timetable("today", "").message,
             "Bills" to smart.bills().message,
             "Important dates" to DailyStore(context).upcomingDates().message,
-            "Warranty" to more.warranty("", "").message,
-            "Sleep" to life.sleepReport(),
-            "Mood" to life.moodInsight()
+            "Warranty" to more.warranty("", "").message
         )
         attention to day
     }
     val (attention, day) = data
+    val life = remember { LifeStore(context) }
     val greeting = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
         in 5..11 -> "Good morning"
         in 12..16 -> "Good afternoon"
@@ -127,13 +130,42 @@ private fun TodayTab(ask: (String) -> Unit) {
         if (attention.isEmpty()) "$greeting. Nothing needs you right now." else "$greeting. ${attention.size} thing${if (attention.size == 1) "" else "s"} need you.",
         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+    GlanceRow(listOf(
+        Triple("Spend", life.spendValue(), life.spendHint()),
+        Triple("Sleep", life.sleepValue(), life.sleepHint()),
+        Triple("Mood", life.moodValue(), life.moodHint())
+    ))
     attention.forEach { (title, text, command) ->
         Section(title) {
             Text(Lang.roman(text))
             TextButton(onClick = { ask(command) }, contentPadding = PaddingValues(0.dp)) { Text("Ask Mevora about this") }
         }
     }
-    day.forEach { (title, text) -> Section(title) { Text(Lang.roman(text)) } }
+    day.forEach { (title, text) ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(Lang.roman(text), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun GlanceRow(items: List<Triple<String, String, String>>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEach { (title, value, hint) ->
+            Card(
+                Modifier.weight(1f).glass(RoundedCornerShape(18.dp)),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                }
+            }
+        }
+    }
 }
 
 @Composable

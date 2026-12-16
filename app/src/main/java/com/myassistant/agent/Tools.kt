@@ -22,6 +22,13 @@ import org.json.JSONObject
 /** Asks the owner a yes/no question. Returns true only on a clear yes. */
 fun interface Confirmer {
     suspend fun confirm(hindi: String, english: String): Boolean
+
+    /**
+     * Shows an outgoing message so the owner can read, copy and edit it before it goes.
+     * Returns the text to send, or null when the owner cancels. The default is a plain Yes/No question.
+     */
+    suspend fun confirmMessage(who: String, text: String): String? =
+        if (confirm("$who को यह SMS भेजूँ: $text", "Send this SMS to $who: $text")) text else null
 }
 
 class Tools(
@@ -520,8 +527,9 @@ class Tools(
         val number = cleanNumber(raw) ?: return ActionResult(false, "'$raw' is not a phone number.")
         if (!sms.canSend()) return ActionResult(false, "SMS permission is missing. Use the Permissions wizard.")
         val who = describe(number)
-        if (!confirmer.confirm("$who को यह SMS भेजूँ: $text", "Send this SMS to $who: $text")) return declined()
-        return sms.send(number, text)
+        val finalText = confirmer.confirmMessage(who, text)?.trim()?.takeIf { it.isNotEmpty() } ?: return declined()
+        val result = sms.send(number, finalText)
+        return if (result.ok && finalText != text.trim()) result.copy(message = result.message + " The owner edited the text before sending.") else result
     }
 
     // ---- memory and macros ----

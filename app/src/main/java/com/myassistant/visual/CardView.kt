@@ -66,17 +66,25 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
     private val topRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        addView(orb, LinearLayout.LayoutParams(dp(52), dp(52)))
-        addView(nameColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
-        addView(stopButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(8) })
+        addView(orb, LinearLayout.LayoutParams(dp(44), dp(44)))
+        addView(nameColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        addView(stopButton, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(8) })
     }
 
-    /** What you say, or the reply as a subtitle. */
-    private val body = TextView(context).apply {
-        textSize = 18f
-        maxLines = 6
+    /** What the owner said. Always above the reply, never replaced by it. */
+    private val heard = TextView(context).apply {
+        textSize = 13f
+        maxLines = 3
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(dp(6), dp(6), dp(6), dp(4))
+        setPadding(dp(6), dp(8), dp(6), 0)
+    }
+
+    /** The reply, or the yes/no question. Bigger than the owner's line. */
+    private val body = TextView(context).apply {
+        textSize = 17f
+        maxLines = 4
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(6), dp(4), dp(6), dp(2))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
@@ -94,7 +102,7 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
 
     /** "Talk or type": type a command while it listens or works. */
     private val input = EditText(context).apply {
-        hint = "Talk or type"
+        hint = "Type"
         textSize = 15f
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -134,6 +142,7 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         visibility = View.GONE
         setPadding(dp(12), dp(8), dp(12), dp(10))
         addView(topRow)
+        addView(heard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(buttons)
         addView(inputHolder, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -235,8 +244,9 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
             box.background = glass(dark)
             stopButton.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (dark) Color.argb(0x44, 255, 255, 255) else Color.argb(0x22, 20, 24, 50))
+                setColor(Color.rgb(196, 54, 54))
             }
+            stopButton.setTextColor(Color.WHITE)
             sendButton.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(if (dark) Color.WHITE else Color.rgb(20, 22, 34))
@@ -250,28 +260,40 @@ class CardView(context: Context, private val visual: AssistantVisual) : FrameLay
         val soft = if (dark) Color.argb(0xC0, 255, 255, 255) else Color.argb(0xB0, 20, 22, 34)
         nameText.setTextColor(main)
         statusText.setTextColor(soft)
-        stopButton.setTextColor(main)
+        heard.setTextColor(soft)
         sendButton.setTextColor(if (dark) Color.rgb(20, 22, 34) else Color.WHITE)
         input.setTextColor(main)
         input.setHintTextColor(soft)
 
         val q = visual.question
         val state = visual.state
+        val busy = visual.handsBusy && q == null
         nameText.text = visual.name
-        statusText.text = visual.statusLine.ifEmpty { stateLabel() }
+        statusText.text = when {
+            busy -> "On your screen"
+            visual.statusLine.isNotEmpty() -> visual.statusLine
+            else -> stateLabel()
+        }
 
+        val owner = if (!visual.showWords || busy || q != null) "" else visual.userLine
         val words = when {
+            busy -> ""
             q != null -> q
             !visual.showWords -> ""
             else -> visual.text
         }
+        heard.text = owner
+        heard.visibility = if (owner.isEmpty()) View.GONE else View.VISIBLE
         body.text = words
         body.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
         body.setTextColor(main)
         body.setTypeface(null, if (q != null) Typeface.BOLD else Typeface.NORMAL)
 
         buttons.visibility = if (q != null) View.VISIBLE else View.GONE
-        inputHolder.visibility = if (q != null) View.GONE else View.VISIBLE
+        // One surface: words while speaking or working, the type box only while listening.
+        val showInput = q == null && !busy && state == VisualState.LISTENING
+        inputHolder.visibility = if (showInput) View.VISIBLE else View.GONE
+        input.hint = if (owner.isEmpty()) "Type" else ""
 
         val show = (state != VisualState.IDLE && state != VisualState.ERROR) || q != null || visual.stopChip
         if (show && !shown) {

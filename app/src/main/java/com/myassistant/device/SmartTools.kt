@@ -234,7 +234,10 @@ class SmartTools(private val context: Context) {
             val month = if (b.optString("p") >= today.toString().take(7)) today.plusMonths(1) else today
             Triple(dueDate(month, b.getInt("d")), name, b.getDouble("a"))
         }.sortedBy { it.first }.toList()
-        if (rows.isEmpty()) return ok("कोई बिल सेव नहीं है।", "No bills saved.")
+        if (rows.isEmpty()) return ok(
+            "Koi bill saved nahi. Ek bill bolo: naam, amount, aur kis din due hai.",
+            "No bills saved. Tell me one: the name, the amount, and the day it is due."
+        )
         val text = rows.joinToString("; ") {
             "${it.second} Rs ${num(it.third)} on ${it.first}" + if (it.first.isBefore(today)) " (OVERDUE)" else ""
         }

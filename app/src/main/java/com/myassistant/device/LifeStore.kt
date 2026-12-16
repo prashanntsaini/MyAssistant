@@ -61,7 +61,10 @@ class LifeStore(context: Context) {
 
     fun moodInsight(): String {
         val all = list("mood")
-        if (all.isEmpty()) return Lang.pick("अभी कोई मूड दर्ज नहीं।", "No mood logged yet.")
+        if (all.isEmpty()) return Lang.pick(
+            "Is hafte mood logged nahi hai. Abhi bata do: Stormy, Cloudy, Okay, Good, ya Great.",
+            "Nothing logged this week. Tell me now: Stormy, Cloudy, Okay, Good, or Great."
+        )
         val week = all.filter { dateOf(it).isAfter(today().minusDays(7)) }.map { it.getInt("v") }
         val avg = if (week.isEmpty()) 0.0 else week.average()
         var text = "Last 7 days: ${moodIcon(Math.round(avg).toInt().coerceIn(1, 5))}, average ${money(Math.round(avg * 10) / 10.0)} of 5."
@@ -142,7 +145,10 @@ class LifeStore(context: Context) {
 
     fun sleepReport(): String {
         val week = list("sleep").filter { dateOf(it).isAfter(today().minusDays(7)) }
-        if (week.isEmpty()) return Lang.pick("अभी नींद दर्ज नहीं।", "No sleep logged yet.")
+        if (week.isEmpty()) return Lang.pick(
+            "Neend logged nahi hai. Kal raat kitne ghante soye?",
+            "No sleep logged yet. How many hours did you sleep last night?"
+        )
         val debt = week.sumOf { sleepTarget - it.getDouble("h") }
         val avg = week.sumOf { it.getDouble("h") } / week.size
         return if (debt > 0.5) "Sleep debt this week: ${money(Math.round(debt * 10) / 10.0)} hours (average ${money(Math.round(avg * 10) / 10.0)} h against a ${money(sleepTarget)} h target). Sleep a little earlier tonight."
@@ -417,7 +423,10 @@ class LifeStore(context: Context) {
 
     fun safeToSpend(): ActionResult {
         val budget = daily.getFloat("budget", 0f).toDouble()
-        if (budget <= 0) return bad("पहले महीने का बजट सेट करो।", "Set a monthly budget first.")
+        if (budget <= 0) return bad(
+            "Monthly budget set nahi hai. Ek number bolo, jaise 20000.",
+            "No monthly budget yet. Say a number, like: set my budget to 20000."
+        )
         val a = JSONArray(daily.getString("expenses", "[]") ?: "[]")
         val rows = (0 until a.length()).map { a.getJSONObject(it) }
         val month = today().toString().take(7)
@@ -434,6 +443,28 @@ class LifeStore(context: Context) {
                 else "You are Rs ${money(-left)} over today's share of Rs ${money(allowance)}."
         )
     }
+
+    fun spendValue(): String {
+        if (daily.getFloat("budget", 0f) <= 0f) return "—"
+        val rs = Regex("""Rs\s+([0-9]+(?:\.[0-9]+)?)""").find(safeToSpend().message)?.groupValues?.getOrNull(1)
+        return if (rs == null) "—" else "₹$rs"
+    }
+
+    fun spendHint(): String = if (daily.getFloat("budget", 0f) <= 0f) "Set a budget" else "Left today"
+
+    fun moodValue(): String {
+        val todayMood = list("mood").find { it.optString("d") == today().toString() } ?: return "—"
+        return moodIcon(todayMood.optInt("v"))
+    }
+
+    fun moodHint(): String = if (list("mood").isEmpty()) "Tap to log" else "Today"
+
+    fun sleepValue(): String {
+        val last = list("sleep").maxByOrNull { it.optString("d") } ?: return "—"
+        return "${money(last.optDouble("h"))}h"
+    }
+
+    fun sleepHint(): String = if (list("sleep").isEmpty()) "Last night" else "of ${money(sleepTarget)}h"
 
     companion object {
         const val LIFE_WEEKS = 4160

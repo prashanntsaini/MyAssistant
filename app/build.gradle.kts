@@ -12,8 +12,8 @@ android {
         applicationId = "com.myassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "4.0"
+        versionCode = 52
+        versionName = "5.2"
     }
 
     // Public release signing. The keystore never lives in the repo: CI decodes it from a secret and sets these variables.
@@ -64,4 +64,6 @@ dependencies {
     // Offline wake word that needs no account or key (Vosk). JNA must be the AAR variant on Android.
     implementation("net.java.dev.jna:jna:5.13.0@aar")
     implementation("com.alphacephei:vosk-android:0.3.47")
+    // Small AI model that runs on the phone itself (Google MediaPipe LLM Inference). The model file is chosen in Settings.
+    implementation("com.google.mediapipe:tasks-genai:0.10.24")
 }

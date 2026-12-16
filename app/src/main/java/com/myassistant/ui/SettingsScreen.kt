@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +79,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.myassistant.control.UiPolicy
 import com.myassistant.data.ActionSpeed
 import com.myassistant.data.GlowStyle
+import com.myassistant.data.InAppGlow
+import com.myassistant.data.GlowPalette
 import com.myassistant.data.Provider
 import com.myassistant.data.DEFAULT_LIVE_MODEL
 import com.myassistant.data.LIVE_VOICES
@@ -94,12 +98,14 @@ private enum class Page(val title: String) {
     LOOK("Look"),
     SCREEN("Screen control"),
     PROXY("Server"),
-    PRIVACY("Privacy")
+    PRIVACY("Privacy"),
+    ABOUT("About")
 }
 
 private class SettingItem(
     val section: String,
     val icon: ImageVector,
+    val tint: Color,
     val title: String,
     val subtitle: String?,
     val value: String?,
@@ -123,6 +129,14 @@ fun SettingsScreen(
 ) {
     val saved by viewModel.settings.collectAsStateWithLifecycle()
     var draft by remember(saved) { mutableStateOf(saved) }
+    val appContext = LocalContext.current
+    val (versionName, versionCode) = remember {
+        runCatching {
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            val code = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
+            (info.versionName ?: "?") to code
+        }.getOrDefault("?" to 0L)
+    }
     val initialWakeKey = remember { viewModel.wakeKey() }
     var wakeKey by remember { mutableStateOf(initialWakeKey) }
     var savedWakeKey by remember { mutableStateOf(initialWakeKey) }
@@ -169,7 +183,6 @@ fun SettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .systemBarsPadding()
             .imePadding()
     ) {
@@ -184,70 +197,76 @@ fun SettingsScreen(
         if (page == Page.MAIN) {
             val items = listOf(
                 SettingItem(
-                    "Your assistant", Icons.Default.Person, "Assistant", "Name, personality, language",
+                    "Your assistant", Icons.Default.Person, IosBlue, "Assistant", "Name, personality, language",
                     draft.assistantName, "name personality language hindi english naam bhasha",
                 ) { open(Page.ASSISTANT) },
                 SettingItem(
-                    "Your assistant", Icons.Default.Notifications, "Wake word", "Wake it by saying \"Jarvis\"",
+                    "Your assistant", Icons.Default.Notifications, IosRed, "Wake word", "Wake it by saying \"Jarvis\"",
                     if (draft.wakeEnabled) "On" else "Off", "wake word vosk offline picovoice porcupine access key ppn hey jarvis",
                 ) { open(Page.WAKE) },
                 SettingItem(
-                    "Your assistant", Icons.Default.Face, "Voice and speech", "Voice, speed, pitch",
+                    "Your assistant", Icons.Default.Face, IosPink, "Voice and speech", "Voice, speed, pitch",
                     null, "voice awaaz speed pitch tts clone elevenlabs studio",
                 ) { open(Page.VOICE) },
                 SettingItem(
-                    "Your assistant", Icons.Default.Star, "Live (realtime)", "Talk freely, interrupt any time, screen control",
+                    "Your assistant", Icons.Default.Star, IosOrange, "Live (realtime)", "Talk freely, interrupt any time, screen control",
                     if (draft.liveDefault) "On" else "Off", "live realtime voice gemini interrupt screen share model awaaz baat",
                 ) { open(Page.LIVE) },
                 SettingItem(
-                    "How you use ${draft.assistantName}", Icons.Default.Build, "Skills", "Notes, macros, reminders",
+                    "How you use ${draft.assistantName}", Icons.Default.Build, IosPurple, "Skills", "Notes, macros, reminders",
                     null, "skills notes macros reminders yaaddasht",
                 ) { onSkills() },
                 SettingItem(
-                    "How you use ${draft.assistantName}", Icons.Default.Menu, "Action log", "What was heard, done and said",
+                    "How you use ${draft.assistantName}", Icons.Default.Menu, IosGrey, "Action log", "What was heard, done and said",
                     null, "log history action itihas",
                 ) { onLogs() },
                 SettingItem(
-                    "How you use ${draft.assistantName}", Icons.Default.CheckCircle, "Permissions", "Mic, contacts, overlay, accessibility",
+                    "How you use ${draft.assistantName}", Icons.Default.CheckCircle, IosGreen, "Permissions", "Mic, contacts, overlay, accessibility",
                     null, "permissions wizard mic contacts overlay accessibility",
                 ) { onPermissions() },
                 SettingItem(
-                    "Look and control", Icons.Default.Star, "Look", "Glow, card, theme",
+                    "Look and control", Icons.Default.Star, IosIndigo, "Look", "Glow, card, theme",
                     null, "look glow card theme animation orb",
                 ) { open(Page.LOOK) },
                 SettingItem(
-                    "Look and control", Icons.Default.Settings, "Screen control", "Apps where it can tap and type",
+                    "Look and control", Icons.Default.Settings, IosTeal, "Screen control", "Apps where it can tap and type",
                     "${draft.allowedApps.size} apps", "screen control apps allowed accessibility dm follow limit cap",
                 ) { open(Page.SCREEN) },
                 SettingItem(
-                    "Advanced", Icons.Default.Share, "Server", "Your access token. All API keys stay on the server",
+                    "Advanced", Icons.Default.Share, IosBlue, "Server", "Your access token. All API keys stay on the server",
                     if (proxyToken.isBlank()) "Add token" else "Added", "api key claude proxy server render token",
                 ) { open(Page.PROXY) },
                 SettingItem(
-                    "Advanced", Icons.Default.Info, "Privacy", "Where your data goes",
+                    "Advanced", Icons.Default.Lock, IosGrey, "Privacy", "Where your data goes",
                     null, "privacy data gopniyata",
-                ) { open(Page.PRIVACY) }
+                ) { open(Page.PRIVACY) },
+                SettingItem(
+                    "Advanced", Icons.Default.Info, IosIndigo, "About ${draft.assistantName}", "Version, chats, dictionary",
+                    "v$versionName", "about version chats dictionary vocabulary spelling clear history",
+                ) { open(Page.ABOUT) }
             )
-            MainPage(items, query) { query = it }
+            MainPage(items, query, draft.assistantName, versionName, versionCode) { query = it }
         } else {
             Column(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
+              Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
                     Page.ASSISTANT -> AssistantPage(draft) { draft = it }
                     Page.WAKE -> WakePage(draft, wakeKey, { wakeKey = it }, viewModel) { draft = it }
                     Page.VOICE -> VoicePage(draft, viewModel, onVoice) { draft = it }
                     Page.LIVE -> LivePage(draft) { draft = it }
                     Page.LOOK -> LookPage(draft, viewModel) { draft = it }
-                    Page.SCREEN -> ScreenPage(draft) { draft = it }
+                    Page.SCREEN -> ScreenPage(draft, viewModel) { draft = it }
                     Page.PROXY -> ProxyPage(draft, proxyToken, { proxyToken = it }) { draft = it }
                     Page.PRIVACY -> PrivacyPage()
+                    Page.ABOUT -> AboutPage(viewModel, draft.assistantName, versionName, versionCode)
                     Page.MAIN -> Unit
                 }
+              }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -271,99 +290,73 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun MainPage(items: List<SettingItem>, query: String, onQuery: (String) -> Unit) {
+private fun MainPage(items: List<SettingItem>, query: String, name: String, versionName: String, versionCode: Long, onQuery: (String) -> Unit) {
     val q = query.trim().lowercase()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TextField(
             value = query,
             onValueChange = onQuery,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).glass(RoundedCornerShape(16.dp), strong = true),
             placeholder = { Text("Search") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent
             )
         )
         if (q.isEmpty()) {
+            // Profile card, like the top of iPhone Settings.
+            GlassGroup(Modifier.padding(top = 6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AssistantOrb(size = 56.dp, active = false)
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text("Your personal assistant", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             val sections = items.map { it.section }.distinct()
-            sections.forEachIndexed { index, section ->
-                if (index > 0) SectionBar()
-                SectionHeader(section)
-                items.filter { it.section == section }.forEach { item ->
-                    SettingsRow(item.icon, item.title, item.subtitle, item.value, item.onClick)
+            sections.forEach { section ->
+                GroupTitle(section)
+                GlassGroup {
+                    val rows = items.filter { it.section == section }
+                    rows.forEachIndexed { i, item ->
+                        if (i > 0) GroupDivider()
+                        GroupRow(item.icon, item.tint, item.title, item.subtitle, item.value, onClick = item.onClick)
+                    }
                 }
             }
         } else {
             val hits = items.filter {
                 it.title.lowercase().contains(q) || it.keywords.contains(q) || it.subtitle.orEmpty().lowercase().contains(q)
             }
-            SectionHeader("Results")
+            GroupTitle("Results")
             if (hits.isEmpty()) {
                 Text(
                     "Nothing found.",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            hits.forEach { SettingsRow(it.icon, it.title, it.subtitle, it.value, it.onClick) }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-}
-
-/** The thick bar between two sections. */
-@Composable
-private fun SectionBar() {
-    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainer))
-}
-
-@Composable
-private fun SettingsRow(icon: ImageVector, title: String, subtitle: String?, value: String?, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.width(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            } else {
+                GlassGroup {
+                    hits.forEachIndexed { i, item ->
+                        if (i > 0) GroupDivider()
+                        GroupRow(item.icon, item.tint, item.title, item.subtitle, item.value, onClick = item.onClick)
+                    }
+                }
             }
         }
-        if (value != null) {
-            Text(
-                value,
-                modifier = Modifier.padding(start = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        Text(
+            "$name  \u2022  Version $versionName ($versionCode)",
+            modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 32.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
     }
 }
@@ -382,7 +375,10 @@ private fun SwitchRow(title: String, subtitle: String? = null, checked: Boolean,
             }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = IosGreen, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent, uncheckedBorderColor = Color.Transparent)
+        )
     }
 }
 
@@ -596,10 +592,39 @@ private fun LivePage(draft: Settings, onChange: (Settings) -> Unit) {
 @Composable
 private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (Settings) -> Unit) {
     Hint(
-        "While listening, thinking or speaking, a white glow and small card appear over any app. " +
+        "Over other apps, a glow and a small card show while the assistant listens, thinks or speaks. " +
             "To show over other apps, turn on Accessibility or \"Display over other apps\". " +
-            "The glow moves with your live voice."
+            "Inside Mevora the normal screen stays; choose below how long the glow shows there."
     )
+    Label("Inside the app")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        InAppGlow.entries.forEach { mode ->
+            FilterChip(
+                selected = draft.inAppGlow == mode,
+                onClick = { onChange(draft.copy(inAppGlow = mode)) },
+                label = { Text(mode.label) }
+            )
+        }
+    }
+    Label("Glow colours")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlowPalette.entries.forEach { palette ->
+            FilterChip(
+                selected = draft.glowPalette == palette,
+                onClick = { onChange(draft.copy(glowPalette = palette)) },
+                label = { Text(palette.label) }
+            )
+        }
+    }
+    Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        draft.glowPalette.colors(draft.glowHue).forEach { color ->
+            Box(Modifier.size(28.dp).background(Color(color), CircleShape))
+        }
+    }
+    if (draft.glowPalette == GlowPalette.CUSTOM) {
+        Label("Colour: ${"%.0f".format(draft.glowHue)}")
+        Slider(value = draft.glowHue, onValueChange = { onChange(draft.copy(glowHue = it)) }, valueRange = 0f..360f)
+    }
     Label("Style")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         GlowStyle.entries.forEach { style ->
@@ -631,14 +656,54 @@ private fun LookPage(draft: Settings, viewModel: AssistantViewModel, onChange: (
 }
 
 @Composable
-private fun ScreenPage(draft: Settings, onChange: (Settings) -> Unit) {
+private fun ScreenPage(draft: Settings, viewModel: AssistantViewModel, onChange: (Settings) -> Unit) {
     val context = LocalContext.current
+    val modelNote by viewModel.modelNote.collectAsStateWithLifecycle()
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            viewModel.importOnDeviceModel(uri) { path -> onChange(draft.copy(onDeviceModelPath = path, onDeviceAi = true)) }
+        }
+    }
     SwitchRow("Floating button", "A small colourful orb over other apps. Long press it and drag it onto the X to remove it; turn it on again here", draft.floatingBubble) {
         onChange(draft.copy(floatingBubble = it))
     }
     SwitchRow("Hands-free", "Keep listening after each command until you say stop", draft.handsFree) {
         onChange(draft.copy(handsFree = it))
     }
+    SwitchRow("Quick tasks", "Alarm, timer, reminder, volume, brightness, Wi-Fi, lists and spending run at once, with no AI wait and no request used", draft.quickTasks) {
+        onChange(draft.copy(quickTasks = it))
+    }
+    SwitchRow("Quiet quick tasks", "Confirm quick tasks on screen only, without speaking, so nothing interrupts what you are doing", draft.quickQuiet) {
+        onChange(draft.copy(quickQuiet = it))
+    }
+    SwitchRow("Quick tasks in background", "Small jobs finish silently in the background: no glow, no voice, only a small message at the bottom", draft.quickBackground) {
+        onChange(draft.copy(quickBackground = it))
+    }
+    SwitchRow("Small AI on this phone", "A small AI on the phone. It downloads by itself on Wi-Fi and works only when the online AI cannot be reached: it then does simple tasks and writes full answers without internet", draft.onDeviceAi) {
+        onChange(draft.copy(onDeviceAi = it))
+    }
+    val modelName = draft.onDeviceModelPath.substringAfterLast('/')
+    Hint(
+        if (modelName.isBlank()) "No model on this phone yet. Tap Download below, or choose your own MediaPipe .task file. Until then the built-in rules are used."
+        else "Model: $modelName"
+    )
+    if (modelName.isBlank()) {
+        androidx.compose.material3.Button(onClick = { viewModel.downloadOnDeviceModel() }) { Text("Download model (about 550 MB)") }
+        Hint("Best on Wi-Fi. It downloads inside the app, switches the small AI on and needs no file picking. Free Qwen 2.5 0.5B model (Apache-2.0 licence).")
+        if (modelNote.startsWith("Downloading") || modelNote.startsWith("Starting")) {
+            androidx.compose.material3.OutlinedButton(onClick = { viewModel.cancelModelDownload() }) { Text("Cancel download") }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.OutlinedButton(onClick = { modelPicker.launch(arrayOf("*/*")) }) { Text("Choose model file") }
+        if (modelName.isNotBlank()) {
+            androidx.compose.material3.OutlinedButton(onClick = {
+                viewModel.removeOnDeviceModel()
+                onChange(draft.copy(onDeviceModelPath = "", onDeviceAi = false))
+            }) { Text("Remove") }
+        }
+    }
+    if (modelNote.isNotEmpty()) Hint(modelNote)
     SwitchRow("Control every app", "Banking, payment, SMS and password apps stay blocked by name, so check yours", draft.controlAll) {
         onChange(draft.copy(controlAll = it))
     }
@@ -687,7 +752,7 @@ private fun ProxyPage(draft: Settings, token: String, onToken: (String) -> Unit,
         "Your server (proxy/ folder, on Render) manages all API keys: Gemini (any number), Groq, OpenRouter and ElevenLabs. " +
             "All AI and voice requests go through the server, so no key is needed on the phone. " +
             "When a key hits its limit, the server moves to the next one. The URL must start with https://. " +
-            "You get the token from Aapar Group; each person has their own token and daily limit. It is stored encrypted on this phone."
+            "You get the token from Apaar Group; each person has their own token and daily limit. It is stored encrypted on this phone."
     )
     OutlinedTextField(
         value = draft.proxyUrl,
@@ -713,7 +778,62 @@ private fun PrivacyPage() {
     )
     Hint("During screen control, text from the allowed app's screen also goes to the AI provider. Free services may log or train on it, so do not say private things.")
     Hint("Speech-to-text is done by your phone's speech service, which may send audio online.")
-    Hint("In server mode your command text passes through the Aapar Group server to the AI provider. The server does not save or log the text, only request counts.")
+    Hint("In server mode your command text passes through the Apaar Group server to the AI provider. The server does not save or log the text, only request counts.")
     Hint("To clone a voice, your recordings go to ElevenLabs, as does reply text while the cloned voice is on. Voice features work only if enabled for your token.")
     Hint("The wake word is detected on the phone. Logs, notes, macros and reminders are stored on the phone.")
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun AboutPage(viewModel: AssistantViewModel, name: String, versionName: String, versionCode: Long) {
+    var chats by remember { mutableStateOf(viewModel.savedChats()) }
+    var confirm by remember { mutableStateOf(false) }
+    var dictionaryWords by remember { mutableStateOf(com.myassistant.data.Dictionary.size) }
+    LaunchedEffect(Unit) {
+        // The dictionary loads in the background when the app starts; show the number once it is ready.
+        repeat(20) {
+            dictionaryWords = com.myassistant.data.Dictionary.size
+            if (dictionaryWords > 0) return@LaunchedEffect
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        AssistantOrb(size = 52.dp, active = false)
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Version $versionName", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    InfoRow("Version", versionName)
+    InfoRow("Build", versionCode.toString())
+    InfoRow("Chats saved on this phone", chats.toString())
+    InfoRow("Dictionary words", if (dictionaryWords > 0) "%,d".format(dictionaryWords) else "Loading…")
+    InfoRow("Spelling fixes", if (com.myassistant.data.Dictionary.variantCount > 0) com.myassistant.data.Dictionary.variantCount.toString() else "Loading…")
+    InfoRow("Small helper (on this phone)", "On")
+    Hint(
+        "Chats are saved on this phone only, up to 1,000, and they are still here after you close the app or restart the phone. " +
+            "The dictionary fixes spelling in what you speak or type, in English and Hinglish. " +
+            "The small helper answers time, date, battery, a coin or dice and hello by itself, with no internet."
+    )
+    if (!confirm) {
+        OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth(), enabled = chats > 0) { Text("Delete all saved chats") }
+    } else {
+        Hint("Delete all $chats saved chats from this phone? This cannot be undone.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                viewModel.clearLog()
+                chats = 0
+                confirm = false
+            }) { Text("Delete") }
+            TextButton(onClick = { confirm = false }) { Text("Cancel") }
+        }
+    }
 }

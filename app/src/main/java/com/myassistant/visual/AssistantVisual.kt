@@ -3,7 +3,9 @@ package com.myassistant.visual
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.myassistant.data.GlowPalette
 import com.myassistant.data.GlowStyle
+import com.myassistant.data.InAppGlow
 import com.myassistant.data.Settings
 import com.myassistant.data.VisualTheme
 import java.util.concurrent.CopyOnWriteArrayList
@@ -34,6 +36,14 @@ class AssistantVisual {
     private var _text = ""
     val text: String get() = _text
 
+    /** What the owner just said. Kept separate from [text], which is the reply, so one never covers the other. */
+    private var _userLine = ""
+    val userLine: String get() = _userLine
+
+    /** True while live tools are tapping or typing in another app. The card shrinks so the screen stays visible. */
+    private var _handsBusy = false
+    val handsBusy: Boolean get() = _handsBusy
+
     private var _statusLine = ""
     val statusLine: String get() = _statusLine
 
@@ -58,6 +68,16 @@ class AssistantVisual {
     var showWords = true
         private set
     var theme = VisualTheme.AUTO
+        private set
+
+    /** Whether the glow and card show while the app itself is on screen. */
+    var inAppGlow = InAppGlow.BRIEF
+        private set
+
+    /** Listening, thinking and speaking colours. [paletteVersion] goes up when they change, so the glow rebuilds. */
+    var palette: IntArray = GlowPalette.AURORA.colors(200f)
+        private set
+    @Volatile var paletteVersion = 0
         private set
 
     /** Called by the STOP pill. */
@@ -107,6 +127,7 @@ class AssistantVisual {
         if (newState == VisualState.IDLE) {
             _level = 0f
             _fakeLevel = false
+            _handsBusy = false
         }
         changed()
     }
@@ -122,6 +143,17 @@ class AssistantVisual {
 
     fun setText(value: String) = onMain {
         _text = value
+        changed()
+    }
+
+    fun setUserLine(value: String) = onMain {
+        _userLine = value
+        changed()
+    }
+
+    fun setHandsBusy(value: Boolean) = onMain {
+        if (_handsBusy == value) return@onMain
+        _handsBusy = value
         changed()
     }
 
@@ -145,6 +177,7 @@ class AssistantVisual {
         yes = null
         no = null
         _text = ""
+        _userLine = ""
         _state = next
         if (next == VisualState.IDLE) {
             _level = 0f
@@ -179,6 +212,7 @@ class AssistantVisual {
     fun wakePulse() = onMain {
         cancelPreview()
         _text = ""
+        _userLine = ""
         _statusLine = ""
         question = null
         setState(VisualState.LISTENING)
@@ -188,11 +222,13 @@ class AssistantVisual {
         handler.removeCallbacks(errorEnd)
         _state = VisualState.IDLE
         _text = ""
+        _userLine = ""
         _statusLine = ""
         question = null
         yes = null
         no = null
         _stopChip = false
+        _handsBusy = false
         _level = 0f
         _fakeLevel = false
         changed()
@@ -205,12 +241,16 @@ class AssistantVisual {
         animations = s.visualAnimations
         showWords = s.showWords
         theme = s.visualTheme
+        inAppGlow = s.inAppGlow
+        palette = s.glowPalette.colors(s.glowHue)
+        paletteVersion++
         changed()
     }
 
     // ---- Settings > Look > Preview: every state for two seconds ----
 
     private var previewing = false
+    val isPreviewing: Boolean get() = previewing
     private var previewStep = 0
     private var stepStart = 0L
     private var previewDone: (() -> Unit)? = null
@@ -255,19 +295,23 @@ class AssistantVisual {
             0 -> {
                 question = null; yes = null; no = null
                 _state = VisualState.LISTENING
-                _text = "Set an alarm for five tomorrow morning"
+                _userLine = "Set an alarm for five tomorrow morning"
+                _text = ""
                 _statusLine = ""
+                _handsBusy = false
                 _fakeLevel = false
             }
             1 -> {
                 _state = VisualState.THINKING
                 _statusLine = ToolStatus.line("search_contact")
+                _handsBusy = false
                 _level = 0f
             }
             2 -> {
                 _state = VisualState.SPEAKING
                 _text = "Okay, alarm set."
                 _statusLine = ""
+                _handsBusy = false
                 _fakeLevel = true
             }
             3 -> {

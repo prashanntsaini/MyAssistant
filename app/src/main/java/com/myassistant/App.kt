@@ -79,6 +79,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
+        // The built-in dictionary (5,000+ English and Hinglish words) loads in the background.
+        Thread { com.myassistant.data.Dictionary.load(this) }.start()
         visual.addListener { overlayHost.sync() }
         // Public release: get a free token by itself on first start (does nothing when a token exists).
         appScope.launch {

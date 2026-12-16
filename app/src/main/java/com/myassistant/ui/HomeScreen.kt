@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
@@ -39,8 +41,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +63,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,16 +102,21 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.myassistant.R
 import com.myassistant.agent.Attachment
+import com.myassistant.agent.MAX_ATTACHMENTS
 import com.myassistant.data.Provider
 import com.myassistant.device.LifeStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 private class Suggestion(val title: String, val hint: String, val command: String)
 
@@ -143,10 +156,37 @@ fun HomeScreen(
     val context = LocalContext.current
     var typed by rememberSaveable { mutableStateOf("") }
     val busy = state.status != Status.IDLE
-    val attachment by viewModel.attachment.collectAsStateWithLifecycle()
+    val attachments by viewModel.attachments.collectAsStateWithLifecycle()
+    val attaching by viewModel.attaching.collectAsStateWithLifecycle()
+    val readingId by viewModel.readingId.collectAsStateWithLifecycle()
     val attachError by viewModel.attachError.collectAsStateWithLifecycle()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.attach(uri)
+    // Photos, files and the camera share one limit: MAX_ATTACHMENTS in total.
+    val room = MAX_ATTACHMENTS - attachments.size
+    val photoPicker = rememberLauncherForActivityResult(
+        remember(room) { ActivityResultContracts.PickMultipleVisualMedia(room.coerceIn(2, MAX_ATTACHMENTS)) }
+    ) { uris -> viewModel.attachAll(uris) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.attachAll(uris)
+    }
+    var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = cameraUri
+        cameraUri = null
+        if (saved && uri != null) viewModel.attachAll(listOf(uri))
+    }
+
+    fun openCamera() {
+        try {
+            val folder = File(context.cacheDir, "camera").apply { mkdirs() }
+            // Old pictures are cleaned away; the ones in use are from the last day.
+            folder.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L }?.forEach { it.delete() }
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".files", File(folder, "photo_" + System.currentTimeMillis() + ".jpg"))
+            cameraUri = uri
+            camera.launch(uri)
+        } catch (e: Exception) {
+            cameraUri = null
+            viewModel.attachError.value = "The camera could not be opened."
+        }
     }
     // The log is newest first; a chat reads oldest first.
     val chat = remember(state.entries) { state.entries.reversed() }
@@ -161,16 +201,26 @@ fun HomeScreen(
 
     fun goLive() { if (hasMic()) viewModel.startLive() else onPermissions() }
 
-    val sentFile by viewModel.sentFile.collectAsStateWithLifecycle()
-    val unsent = attachment?.takeIf { it !== sentFile }
+    val sentFiles by viewModel.sentFiles.collectAsStateWithLifecycle()
+    // The list is replaced (never changed in place) on every change, so "not the same list" means "not sent yet".
+    val unsent = attachments.takeIf { it.isNotEmpty() && it !== sentFiles }
 
     fun send() {
-        val text = typed.trim().ifEmpty { if (unsent != null) "Summarise this file" else "" }
+        val text = typed.trim().ifEmpty {
+            when {
+                unsent == null -> ""
+                unsent.size > 1 -> "Summarise these files"
+                else -> "Summarise this file"
+            }
+        }
         if (text.isNotEmpty() && !busy) {
             viewModel.submit(text)
             typed = ""
         }
     }
+
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
+    draft?.let { d -> MessageDraftDialog(d) { text -> viewModel.finishDraft(text) } }
 
     // Items: one per chat turn, then the live turn, then a spacer. Always scroll to the spacer.
     LaunchedEffect(chat.size, state.status, state.partial.isNotEmpty()) {
@@ -180,7 +230,6 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surfaceContainerLow)))
             .systemBarsPadding()
             .imePadding()
     ) {
@@ -203,7 +252,9 @@ fun HomeScreen(
                     ChatTurn(
                         entry, animate = index == chat.lastIndex, motion = settings.visualAnimations,
                         onEdit = { typed = entry.command },
-                        onRetry = if (busy) null else ({ viewModel.submit(entry.command) })
+                        onRetry = if (busy) null else ({ viewModel.submit(entry.command) }),
+                        onRead = { viewModel.toggleRead(entry.at, entry.reply) },
+                        reading = readingId == entry.at
                     )
                 }
                 item { LiveTurn(state) }
@@ -219,9 +270,13 @@ fun HomeScreen(
         }
         state.voiceNote?.let { Note(it, error = true) }
         attachError?.let { Note(it, error = true) }
+        if (attaching) Note("Adding files…", error = false)
         if (liveOn) LiveBar(onEnd = viewModel::stop)
-        attachment?.let { file ->
-            AttachChip(file, using = unsent == null, enabled = !busy, onRemove = viewModel::removeAttachment)
+        if (attachments.isNotEmpty()) {
+            AttachStrip(
+                attachments, using = unsent == null, enabled = !busy,
+                onRemove = viewModel::removeAttachmentAt, onClear = viewModel::removeAttachment
+            )
         }
         ChatInput(
             typed = typed,
@@ -232,9 +287,12 @@ fun HomeScreen(
                 else -> InputMode.MIC
             },
             listening = state.status == Status.LISTENING,
-            canAttach = !busy,
+            canAttach = !busy && !attaching,
+            attachCount = attachments.size,
             canLive = !busy && !liveOn,
-            onAttach = { picker.launch(arrayOf("*/*")) },
+            onCamera = ::openCamera,
+            onPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onFiles = { filePicker.launch(arrayOf("*/*")) },
             onLive = ::goLive,
             onSend = ::send,
             onMic = ::listen,
@@ -357,8 +415,8 @@ private fun EmptyState(name: String, motion: Boolean, onPick: (String) -> Unit) 
                 interactionSource = touch,
                 modifier = Modifier.popIn(motion, 180 + i * 70).fillMaxWidth().padding(bottom = 10.dp).pressBounce(touch, motion),
                 shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                color = glassSurface(),
+                border = glassBorder()
             ) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(Brush.linearGradient(AuroraColors), CircleShape))
@@ -373,33 +431,60 @@ private fun EmptyState(name: String, motion: Boolean, onPick: (String) -> Unit) 
 }
 
 @Composable
-private fun SmallIcon(painter: androidx.compose.ui.graphics.painter.Painter, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SmallIcon(
+    painter: androidx.compose.ui.graphics.painter.Painter, label: String, enabled: Boolean = true,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant, onClick: () -> Unit
+) {
     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
-        Icon(painter, contentDescription = label, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painter, contentDescription = label, modifier = Modifier.size(18.dp), tint = tint)
     }
 }
 
 @Composable
-private fun ChatTurn(entry: Entry, animate: Boolean, motion: Boolean, onEdit: () -> Unit, onRetry: (() -> Unit)?) {
+private fun ChatTurn(
+    entry: Entry, animate: Boolean, motion: Boolean, onEdit: () -> Unit, onRetry: (() -> Unit)?,
+    onRead: () -> Unit, reading: Boolean
+) {
     val fresh = remember(entry.at) { motion && animate && System.currentTimeMillis() - entry.at < 3_000 }
+    // Asking again is offered only when nothing was done on the phone, so an expense or message is never repeated.
+    val safe = entry.actions.all { it.startsWith("AI:") || it.startsWith("web_search") || it.startsWith("weather") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        entry.file?.let { SentFile(it) }
+        SentFiles(entry.files)
         if (entry.command.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().popIn(fresh, fromX = 48f)) { UserBubble(entry.command) }
-            // Retry only when nothing was done on the phone, so an expense or message is never repeated.
-            val safe = entry.actions.all { it.startsWith("AI:") || it.startsWith("web_search") || it.startsWith("weather") }
+            val ctx = LocalContext.current
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                SmallIcon(painterResource(R.drawable.ic_copy_o), "Copy message") {
+                    ctx.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Mevora", entry.command))
+                    android.widget.Toast.makeText(ctx, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                }
                 SmallIcon(rememberVectorPainter(Icons.Default.Edit), "Edit message", onClick = onEdit)
-                if (safe && onRetry != null) SmallIcon(rememberVectorPainter(Icons.Default.Refresh), "Ask again", onClick = onRetry)
             }
         }
-        Box(Modifier.fillMaxWidth().popIn(fresh, 120)) { AssistantText(entry.reply, entry.at, animate) }
+        Box(Modifier.fillMaxWidth().popIn(fresh, 120)) {
+            AssistantText(
+                entry.reply, entry.at, animate,
+                onRegenerate = if (safe && entry.command.isNotEmpty()) onRetry else null,
+                onRead = onRead, reading = reading
+            )
+        }
     }
 }
 
+/** What went with a message: one bigger card for a single file, a row of small cards that scrolls for several. */
 @Composable
-private fun SentFile(file: Attachment) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { FileCard(file) }
+private fun SentFiles(files: List<Attachment>) {
+    if (files.isEmpty()) return
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        if (files.size == 1) {
+            FileCard(files[0], 140.dp)
+        } else {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                files.forEach { FileCard(it, 96.dp) }
+            }
+        }
+    }
 }
 
 private fun thumbnail(file: Attachment, sample: Int) = file.images.firstOrNull()?.let { url ->
@@ -410,12 +495,12 @@ private fun thumbnail(file: Attachment, sample: Int) = file.images.firstOrNull()
 
 /** A picture thumbnail for photos and PDFs, or a name card for other files. */
 @Composable
-private fun FileCard(file: Attachment) {
+private fun FileCard(file: Attachment, thumb: Dp) {
     val picture = remember(file) { thumbnail(file, 4) }
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.widthIn(max = 200.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.widthIn(max = thumb + 16.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             picture?.let {
-                Image(it, contentDescription = file.name, modifier = Modifier.size(140.dp).clip(RoundedCornerShape(10.dp)),
+                Image(it, contentDescription = file.name, modifier = Modifier.size(thumb).clip(RoundedCornerShape(10.dp)),
                     contentScale = ContentScale.Crop)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -426,27 +511,50 @@ private fun FileCard(file: Attachment) {
     }
 }
 
-/** The file waiting to be sent, or in use: a small chip with a close button. */
+/** The files waiting to be sent, or in use: a count and a row of small chips, each with its own close button. */
 @Composable
-private fun AttachChip(file: Attachment, using: Boolean, enabled: Boolean, onRemove: () -> Unit) {
+private fun AttachStrip(files: List<Attachment>, using: Boolean, enabled: Boolean, onRemove: (Int) -> Unit, onClear: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                (if (using) "In use for this chat" else "Attached") + "  ·  ${files.size} / $MAX_ATTACHMENTS",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (files.size > 1) {
+                TextButton(onClick = onClear, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text("Remove all", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(files) { index, file -> AttachChip(file, enabled) { onRemove(index) } }
+        }
+    }
+}
+
+@Composable
+private fun AttachChip(file: Attachment, enabled: Boolean, onRemove: () -> Unit) {
     val picture = remember(file) { thumbnail(file, 8) }
-    Surface(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
-    ) {
+    Surface(shape = RoundedCornerShape(14.dp), color = glassSurface(strong = true), border = glassBorder()) {
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (picture != null) {
                 Image(picture, contentDescription = null, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
             } else {
                 Icon(painterResource(R.drawable.ic_file), contentDescription = null, modifier = Modifier.size(22.dp))
             }
-            Column(Modifier.padding(horizontal = 10.dp).widthIn(max = 220.dp)) {
-                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                if (using) Text("In use for this chat", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = onRemove, enabled = enabled) {
-                Icon(Icons.Default.Close, contentDescription = "Remove file", modifier = Modifier.size(18.dp))
+            Text(
+                file.name,
+                modifier = Modifier.padding(horizontal = 10.dp).widthIn(max = 150.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Remove ${file.name}", modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -475,7 +583,10 @@ private fun UserBubble(text: String) {
 
 /** The reply as plain text, the way ChatGPT shows it. The newest one is typed out. */
 @Composable
-private fun AssistantText(text: String, at: Long, animate: Boolean) {
+private fun AssistantText(
+    text: String, at: Long, animate: Boolean,
+    onRegenerate: (() -> Unit)? = null, onRead: (() -> Unit)? = null, reading: Boolean = false
+) {
     val typeIt = remember(text) { animate && System.currentTimeMillis() - at < 3_000 }
     var shown by remember(text) { mutableIntStateOf(if (typeIt) 0 else text.length) }
     LaunchedEffect(text) {
@@ -494,7 +605,7 @@ private fun AssistantText(text: String, at: Long, animate: Boolean) {
             }
             if (shown >= text.length) {
                 SaveCodeButtons(text)
-                ReplyButtons(text)
+                ReplyButtons(text, onRegenerate, onRead, reading)
             }
         }
     }
@@ -553,10 +664,13 @@ private fun RichReply(text: String) {
     }
 }
 
-/** Copy or share a reply with one tap. The copy icon turns into a tick for a moment. */
+/** The row under a reply: copy, share, read aloud, like, dislike and answer again. */
 @Composable
-private fun ReplyButtons(reply: String) {
+private fun ReplyButtons(reply: String, onRegenerate: (() -> Unit)?, onRead: (() -> Unit)?, reading: Boolean) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("reply_feedback", android.content.Context.MODE_PRIVATE) }
+    val key = remember(reply) { "r" + reply.hashCode() }
+    var rating by remember(reply) { mutableIntStateOf(prefs.getInt(key, 0)) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -564,17 +678,35 @@ private fun ReplyButtons(reply: String) {
             copied = false
         }
     }
+    val accent = MaterialTheme.colorScheme.primary
+    val idle = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.padding(top = 2.dp)) {
-        SmallIcon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy), if (copied) "Copied" else "Copy reply") {
+        SmallIcon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy_o), if (copied) "Copied" else "Copy reply") {
             context.getSystemService(android.content.ClipboardManager::class.java)
                 .setPrimaryClip(android.content.ClipData.newPlainText("Mevora", reply))
             copied = true
         }
-        SmallIcon(painterResource(R.drawable.ic_share), "Share reply") {
+        SmallIcon(painterResource(R.drawable.ic_share_o), "Share reply") {
             val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(android.content.Intent.EXTRA_TEXT, reply)
             context.startActivity(android.content.Intent.createChooser(send, "Share"))
         }
+        if (onRead != null) {
+            SmallIcon(
+                painterResource(if (reading) R.drawable.ic_stop_o else R.drawable.ic_play_o),
+                if (reading) "Stop reading" else "Read aloud",
+                tint = if (reading) accent else idle
+            ) { onRead() }
+        }
+        SmallIcon(painterResource(R.drawable.ic_thumb_up_o), "Good answer", tint = if (rating == 1) accent else idle) {
+            rating = if (rating == 1) 0 else 1
+            prefs.edit().putInt(key, rating).apply()
+        }
+        SmallIcon(painterResource(R.drawable.ic_thumb_down_o), "Bad answer", tint = if (rating == -1) accent else idle) {
+            rating = if (rating == -1) 0 else -1
+            prefs.edit().putInt(key, rating).apply()
+        }
+        if (onRegenerate != null) SmallIcon(painterResource(R.drawable.ic_regen_o), "Answer again") { onRegenerate() }
     }
 }
 
@@ -583,15 +715,20 @@ private fun ReplyButtons(reply: String) {
 private fun LiveTurn(state: HomeState) {
     if (state.status == Status.IDLE) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        state.file?.let { SentFile(it) }
+        SentFiles(state.files)
         if (state.partial.isNotEmpty()) UserBubble(state.partial)
         state.question?.let {
             Text(it, style = MaterialTheme.typography.bodyLarge)
         }
         if (state.status == Status.THINKING) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AssistantOrb(26.dp, active = true, modifier = Modifier.padding(top = 2.dp))
-                ActivityIndicator(state.activity, state.status.label, Modifier.weight(1f))
+            // Plain and calm, like a normal chat: three dots and one short line.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TypingDots()
+                Text(
+                    state.activity.ifEmpty { state.status.label },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             Row(
@@ -617,10 +754,14 @@ private fun LiveBar(onEnd: () -> Unit) {
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             PulseDot()
-            Text("Live conversation", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onEnd) { Text("End") }
+            Text("Live", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
+            Button(
+                onClick = onEnd,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC43636), contentColor = Color.White)
+            ) { Text("Stop") }
         }
     }
 }
@@ -685,6 +826,57 @@ private fun PulseRing() {
     )
 }
 
+/** The popup over the attach button: Camera, Photos and Files, each with its icon in a round tile. */
+@Composable
+private fun AttachMenu(
+    expanded: Boolean, onDismiss: () -> Unit, count: Int,
+    onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit
+) {
+    val full = count >= MAX_ATTACHMENTS
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.width(250.dp),
+        offset = DpOffset(0.dp, (-4).dp),
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 0.dp,
+        shadowElevation = 10.dp
+    ) {
+        if (count > 0) {
+            Text(
+                if (full) "Limit reached  ·  $count / $MAX_ATTACHMENTS" else "$count / $MAX_ATTACHMENTS added",
+                modifier = Modifier.padding(start = 24.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        AttachMenuItem(R.drawable.ic_camera, "Camera", !full) { onDismiss(); onCamera() }
+        AttachMenuItem(R.drawable.ic_photo, "Photos", !full) { onDismiss(); onPhotos() }
+        AttachMenuItem(R.drawable.ic_clip, "Files", !full) { onDismiss(); onFiles() }
+    }
+}
+
+@Composable
+private fun AttachMenuItem(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(24.dp))
+                }
+                Text(label, modifier = Modifier.padding(start = 20.dp), style = MaterialTheme.typography.titleMedium)
+            }
+        },
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp)
+    )
+}
+
 @Composable
 private fun ChatInput(
     typed: String,
@@ -692,8 +884,11 @@ private fun ChatInput(
     mode: InputMode,
     listening: Boolean,
     canAttach: Boolean,
+    attachCount: Int,
     canLive: Boolean,
-    onAttach: () -> Unit,
+    onCamera: () -> Unit,
+    onPhotos: () -> Unit,
+    onFiles: () -> Unit,
     onLive: () -> Unit,
     onSend: () -> Unit,
     onMic: () -> Unit,
@@ -703,13 +898,17 @@ private fun ChatInput(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 6.dp
+        color = glassSurface(strong = true),
+        border = glassBorder(),
+        shadowElevation = 0.dp
     ) {
         Row(Modifier.padding(start = 4.dp, end = 7.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onAttach, enabled = canAttach) {
-                Icon(painterResource(R.drawable.ic_attach), contentDescription = "Attach a file", modifier = Modifier.size(22.dp))
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }, enabled = canAttach) {
+                    Icon(painterResource(R.drawable.ic_attach), contentDescription = "Attach photos or files", modifier = Modifier.size(22.dp))
+                }
+                AttachMenu(menu, { menu = false }, attachCount, onCamera, onPhotos, onFiles)
             }
             TextField(
                 value = typed,
@@ -790,4 +989,37 @@ private fun ChatInput(
             }
         }
     }
+}
+
+
+/** The message about to be sent: read it, copy it, change it, then Send or Cancel. */
+@Composable
+private fun MessageDraftDialog(draft: MessageDraft, onDone: (String?) -> Unit) {
+    val context = LocalContext.current
+    var text by remember(draft) { mutableStateOf(draft.text) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text("Send to ${draft.who}") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onDone(text) }, enabled = text.isNotBlank()) { Text("Send") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Mevora", text))
+                    android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Copy") }
+                TextButton(onClick = { onDone(null) }) { Text("Cancel") }
+            }
+        }
+    )
 }

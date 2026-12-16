@@ -54,7 +54,9 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
 
     AppTheme {
         BackHandler(enabled = screen != Screen.HOME) { up() }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        StartupPermissions()
+        Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
+        GlassBackdrop {
         Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
         AnimatedContent(
@@ -87,6 +89,7 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
                 Screen.LOGS -> LogsScreen(onBack = { up() })
                 Screen.PERMISSIONS -> PermissionsScreen(onBack = { up() })
             }
+        }
         }
         }
         }

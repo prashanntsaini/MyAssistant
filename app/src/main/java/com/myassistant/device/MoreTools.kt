@@ -91,7 +91,10 @@ class MoreTools(private val context: Context, private val smart: SmartTools) {
         val classes = all.optJSONArray(key) ?: JSONArray()
         if (subject.isNotBlank()) save("timetable", all.put(key, classes.put(subject.trim())))
         val text = (0 until classes.length()).joinToString("; ") { classes.getString(it) }
-        return if (text.isEmpty()) ok("$key को कोई class सेव नहीं है।", "No classes saved for $key.") else ok("$key: $text")
+        return if (text.isEmpty()) ok(
+            "$key ko koi class saved nahi. Subject bolo, main add kar dunga.",
+            "No classes saved for $key. Say the subject and I will add it."
+        ) else ok("$key: $text")
     }
 
     /** Flashcards: question and answer adds; neither asks a random one. */
@@ -157,7 +160,10 @@ class MoreTools(private val context: Context, private val smart: SmartTools) {
             val left = ChronoUnit.DAYS.between(today, LocalDate.parse(all.getString(it)))
             "$it: ${all.getString(it)} " + if (left < 0) "(expired)" else "($left days left)"
         }
-        return if (text.isEmpty()) ok("कोई warranty सेव नहीं है।", "No warranties saved.") else ok(text)
+        return if (text.isEmpty()) ok(
+            "Koi warranty saved nahi. Item aur expiry date bolo.",
+            "No warranties saved. Tell me the item and the expiry date."
+        ) else ok(text)
     }
 
     /** Flashes SOS with the torch, twice. The torch is always left off. */

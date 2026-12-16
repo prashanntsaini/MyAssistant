@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
         setContent { AppRoot() }
         // The colourful assistant screen while our own app is in front (the same glow and card as over other apps).
         addContentView(
-            InAppVisualLayout(this, (application as App).visual),
+            InAppVisualLayout(this, (application as App).visual, allowFade = true),
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         if (savedInstanceState == null) handle(intent)
@@ -56,11 +56,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Several shared photos or files at once. */
+    @Suppress("DEPRECATION")
+    private fun receiveMany(incoming: Intent) {
+        val uris = incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty().filter { it.scheme == "content" }
+        assistant.attachAll(uris)
+    }
+
     /** The wake word, the widget and the notification button all arrive here as ACTION_LISTEN. */
     private fun handle(incoming: Intent?) {
         if (incoming == null) return
         if (incoming.action == Intent.ACTION_SEND) {
             receive(incoming)
+            incoming.action = null
+            return
+        }
+        if (incoming.action == Intent.ACTION_SEND_MULTIPLE) {
+            receiveMany(incoming)
             incoming.action = null
             return
         }

@@ -174,8 +174,8 @@ class UiController(
             return ActionResult(false, "The owner did not confirm. Do not retry.")
         }
         service?.showOverlay("Mevora is using the phone: ${label(packageName)}")
-        // Tapping our banner can briefly make it the active window.
-        pause(600)
+        // The stop chip must not become the window we are about to tap.
+        pause(280)
         return null
     }
 
@@ -194,7 +194,7 @@ class UiController(
     }
 
     private suspend fun afterAction(done: String): ActionResult {
-        pause(900)
+        pause(280)
         val screen = readScreen()
         return ActionResult(true, "$done Screen now: ${screen.message}")
     }

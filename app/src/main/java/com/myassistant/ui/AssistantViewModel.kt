@@ -23,6 +23,7 @@ import com.myassistant.actions.PhoneActions
 import com.myassistant.actions.SmsActions
 import com.myassistant.agent.AgentLoop
 import com.myassistant.agent.Attachment
+import com.myassistant.agent.MAX_ATTACHMENTS
 import com.myassistant.data.Spelling
 import com.myassistant.agent.ChatHistory
 import com.myassistant.agent.ClaudeClient
@@ -86,8 +87,8 @@ data class Entry(
     val actions: List<String>,
     /** When the reply arrived. The newest reply is typed out on screen only for a moment after this. */
     val at: Long = System.currentTimeMillis(),
-    /** The file that went with this message. */
-    val file: Attachment? = null
+    /** The files that went with this message. */
+    val files: List<Attachment> = emptyList()
 )
 
 data class HomeState(
@@ -99,8 +100,8 @@ data class HomeState(
     val entries: List<Entry> = emptyList(),
     /** Set when the cloned voice could not be used and the phone's voice spoke instead. */
     val voiceNote: String? = null,
-    /** The file being sent with the current message. */
-    val file: Attachment? = null
+    /** The files being sent with the current message. */
+    val files: List<Attachment> = emptyList()
 )
 
 private const val MAX_FOLLOW_UPS = 10
@@ -115,7 +116,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val phone = PhoneActions(app)
     /** The realtime conversation, while there is one. */
     private var live: LiveSession? = null
-    private val confirmer = Confirmer { hindi, english -> live?.confirm(hindi, english) ?: confirm(hindi, english) }
+    private val confirmer = object : Confirmer {
+        override suspend fun confirm(hindi: String, english: String): Boolean =
+            live?.confirm(hindi, english) ?: this@AssistantViewModel.confirm(hindi, english)
+
+        // In live voice the plain Yes/No question is used; in chat the message opens in an editable box.
+        override suspend fun confirmMessage(who: String, text: String): String? =
+            if (live != null) super.confirmMessage(who, text) else editDraft(who, text)
+    }
     private val ui = UiController(app, phone, ActionCaps(app), confirmer)
     /** Memory, macros, reminders, calendar and phone toggles. The Skills screen reads and edits these too. */
     val device = Device(app, phone)
@@ -132,40 +140,335 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         OpenAiAgentLoop(openAiClient, tools, history) { claudeLoop.systemPrompt(it) }
     )
     private val fastPath = FastPath(tools)
-    private var job: Job? = null
-    private var answer: CompletableDeferred<Boolean>? = null
+    /** The small helper on the phone: fixes spelling, answers time, date, battery and similar by itself. */
+    private val localBrain = com.myassistant.agent.LocalBrain(app)
+    /** The small AI model on this phone (needs a model file chosen in Settings). */
+    private val onDevice = com.myassistant.agent.OnDeviceBrain(app, tools)
 
-    // Saved chat comes back after the app restarts.
-    val state = MutableStateFlow(
-        HomeState(entries = history.all().takeLast(30).reversed().map { Entry(Lang.roman(it.first), shown(it.second), emptyList(), 0L) })
-    )
+    /** The message about to be sent, shown in an editable box. Null when nothing is waiting. */
+    val draft = MutableStateFlow<MessageDraft?>(null)
+    private var draftSpeech: Job? = null
 
-    /** The file the next commands are about. Stays until removed, so follow-up questions work. */
-    val attachment = MutableStateFlow<Attachment?>(null)
-    val attachError = MutableStateFlow<String?>(null)
-
-    fun attachText(text: String) {
-        attachment.value = Attachment("shared text.txt", text.take(60_000), text.length > 60_000)
-        attachError.value = null
+    /** The owner tapped Send (with the edited text) or Cancel (null) in the message box. */
+    fun finishDraft(text: String?) {
+        draft.value?.result?.complete(text)
     }
 
-    fun attach(uri: Uri) {
-        viewModelScope.launch {
-            try {
-                attachment.value = withContext(Dispatchers.IO) { Attachment.read(app, uri) }
-                attachError.value = null
-            } catch (e: Exception) {
-                attachError.value = e.message ?: "Could not read the file."
-            }
+    private suspend fun editDraft(who: String, text: String): String? {
+        val d = MessageDraft(who, text, CompletableDeferred())
+        draft.value = d
+        state.update { it.copy(status = Status.CONFIRMING, question = null, partial = "") }
+        draftSpeech = viewModelScope.launch {
+            runCatching { voice.speakAndWait(Lang.pick("मैसेज तैयार है। देखो, चाहो तो बदलो, फिर Send दबाओ।", "The message is ready. Check it, edit it if you like, then tap Send.")) }
+        }
+        try {
+            return withTimeoutOrNull(120_000) { d.result.await() }
+        } finally {
+            draftSpeech?.cancel()
+            voice.stop()
+            draft.value = null
+            val alive = kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive != false
+            state.update { it.copy(status = if (alive) Status.THINKING else Status.IDLE, question = null, partial = "") }
         }
     }
 
-    /** The attached file once it has appeared in the chat. It stays in use for follow-up questions. */
-    val sentFile = MutableStateFlow<Attachment?>(null)
+    private fun offlineReady(s: Settings) = s.onDeviceAi && s.onDeviceModelPath.isNotBlank() && File(s.onDeviceModelPath).exists()
+
+    /** True when a small phone task was done by the phone's model, so it finishes quietly in the background. */
+    private var phoneTask = false
+
+    /** Used only when the online AI is not available: a simple task first, otherwise a full written answer. */
+    private suspend fun phoneAi(command: String, s: Settings, actions: MutableList<String>): String? {
+        if (!offlineReady(s)) return null
+        state.update { it.copy(activity = "Thinking on the phone…") }
+        onDevice.tryHandle(command, s.onDeviceModelPath) { noteAction(actions, it) }?.let {
+            phoneTask = true
+            return it
+        }
+        return offlineReply(command, s)
+    }
+
+    /** A calm message, never "no model could answer". Says what is happening with the phone's own model. */
+    private fun unavailableMessage(s: Settings): String {
+        val note = modelNote.value
+        return when {
+            note.startsWith("Downloading") || note.startsWith("Starting") ->
+                Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा। फ़ोन का अपना AI डाउनलोड हो रहा है ($note)। थोड़ी देर बाद फिर पूछो।",
+                    "I cannot reach the internet right now. The phone's own AI is still downloading ($note). Ask again in a little while.")
+            s.onDeviceModelPath.isBlank() ->
+                Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा। फ़ोन का अपना AI अभी तैयार नहीं है; Wi-Fi मिलते ही अपने आप डाउनलोड होगा।",
+                    "I cannot reach the internet right now. The phone's own AI is not ready yet; it downloads by itself when Wi-Fi is available.")
+            else ->
+                Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा और फ़ोन का AI इस सवाल का जवाब नहीं बना पाया। दोबारा पूछो या थोड़ी देर बाद कोशिश करो।",
+                    "I cannot reach the internet right now and the phone's AI could not write this answer. Please ask again or try in a little while.")
+        }
+    }
+
+    private fun isOnline(): Boolean = runCatching {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return@runCatching true
+        val net = cm.activeNetwork ?: return@runCatching false
+        cm.getNetworkCapabilities(net)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+
+    /** A full answer from the model on the phone, with a short honest note that it was written offline. */
+    private suspend fun offlineReply(command: String, s: Settings): String? {
+        val recent = state.value.entries.take(2).reversed().map { it.command to it.reply }
+        val text = onDevice.chat(command, s.onDeviceModelPath, s.assistantName, recent) ?: return null
+        return text + "\n\n" + Lang.pick(
+            "(यह जवाब फ़ोन के अपने AI ने बिना इंटरनेट के लिखा है। ताज़ा बातें इंटरनेट आने पर दोबारा पूछ लेना।)",
+            "(Written by the AI on your phone, without internet. For anything recent, ask again when you are online.)"
+        )
+    }
+
+    /** What the model import is doing, shown in Settings. */
+    val modelNote = MutableStateFlow("")
+
+    /** Copies the small AI model file chosen by the owner into private storage. Tap Save in Settings afterwards. */
+    fun importOnDeviceModel(uri: Uri, done: (path: String) -> Unit) {
+        viewModelScope.launch {
+            modelNote.value = "Copying the model, please wait. Large files take a minute."
+            val result: Pair<String, String> = withContext(Dispatchers.IO) {
+                try {
+                    val resolver = app.contentResolver
+                    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                        .orEmpty()
+                    if (!(name.endsWith(".task", true) || name.endsWith(".bin", true))) {
+                        "" to "This is not a model file. Choose a MediaPipe .task file."
+                    } else {
+                        val dir = File(app.filesDir, "models").apply { mkdirs() }
+                        dir.listFiles()?.forEach { it.delete() }
+                        val dest = File(dir, name)
+                        val input = resolver.openInputStream(uri) ?: throw IllegalStateException("could not open the file")
+                        input.use { source -> dest.outputStream().use { out -> source.copyTo(out) } }
+                        if (dest.length() < 1_000_000L) {
+                            dest.delete()
+                            "" to "The file is too small to be a model."
+                        } else {
+                            dest.absolutePath to "Model ready: $name. Tap Save."
+                        }
+                    }
+                } catch (e: Exception) {
+                    "" to "Could not copy the model: ${e.message}"
+                }
+            }
+            onDevice.release()
+            modelNote.value = result.second
+            if (result.first.isNotEmpty()) done(result.first)
+        }
+    }
+
+    private var modelDownload: Job? = null
+    private val startupPrefs = app.getSharedPreferences("startup", android.content.Context.MODE_PRIVATE)
+
+    /** At app start: if the phone has no model yet, download it by itself on Wi-Fi (never on mobile data). */
+    private fun autoDownloadModel() {
+        viewModelScope.launch {
+            val s = app.settings.settings.first()
+            if (startupPrefs.getBoolean("model_removed", false)) return@launch
+            val ready = File(app.filesDir, "models/$MODEL_NAME")
+            if (s.onDeviceModelPath.isNotBlank() && File(s.onDeviceModelPath).exists()) return@launch
+            if (ready.exists() && ready.length() > 100_000_000L) {
+                update { it.copy(onDeviceModelPath = ready.absolutePath, onDeviceAi = true) }
+                return@launch
+            }
+            val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+            val usable = runCatching { cm != null && cm.activeNetwork != null && !cm.isActiveNetworkMetered }.getOrDefault(false)
+            if (usable) downloadOnDeviceModel() else modelNote.value = "The phone's own AI will download when Wi-Fi is available."
+        }
+    }
+
+    /**
+     * Downloads the small AI model inside the app (Qwen 2.5 0.5B, int8, about 550 MB, Apache-2.0 licence),
+     * saves it in private storage and switches the small AI on. A broken download continues where it stopped.
+     */
+    fun downloadOnDeviceModel() {
+        if (modelDownload?.isActive == true) return
+        startupPrefs.edit().putBoolean("model_removed", false).apply()
+        modelDownload = viewModelScope.launch {
+            modelNote.value = "Starting download…"
+            val result: Pair<String, String> = withContext(Dispatchers.IO) {
+                val dir = File(app.filesDir, "models").apply { mkdirs() }
+                val temp = File(dir, "download.part")
+                try {
+                    val have = if (temp.exists()) temp.length() else 0L
+                    val client = okhttp3.OkHttpClient.Builder()
+                        .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                        .build()
+                    val builder = okhttp3.Request.Builder().url(MODEL_URL)
+                    if (have > 0) builder.header("Range", "bytes=$have-")
+                    client.newCall(builder.build()).execute().use { response ->
+                        val resumed = response.code == 206
+                        if (response.code == 416 && have > 0) return@use
+                        if (!response.isSuccessful) return@withContext "" to "Download failed (error ${response.code}). It will try again next time."
+                        val body = response.body ?: return@withContext "" to "Download failed: empty answer."
+                        val start = if (resumed) have else 0L
+                        val total = if (body.contentLength() > 0) start + body.contentLength() else -1L
+                        var done = start
+                        var lastPercent = -1
+                        body.byteStream().use { input ->
+                            java.io.FileOutputStream(temp, resumed).use { out ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    out.write(buffer, 0, n)
+                                    done += n
+                                    val percent = if (total > 0) (done * 100 / total).toInt() else (done / 1_000_000L).toInt()
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        modelNote.value = if (total > 0) "Downloading the model: $percent%" else "Downloading the model: ${done / 1_000_000L} MB"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (temp.length() < 500_000_000L) {
+                        "" to "Download not finished yet. It continues next time."
+                    } else {
+                        dir.listFiles()?.filter { it != temp }?.forEach { it.delete() }
+                        val dest = File(dir, MODEL_NAME)
+                        temp.renameTo(dest)
+                        dest.absolutePath to "Model ready. The phone's own AI is on."
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The part file stays, so the next try continues from here.
+                    "" to "Download paused: ${e.message ?: "no internet"}. It continues next time."
+                }
+            }
+            onDevice.release()
+            modelNote.value = result.second
+            if (result.first.isNotEmpty()) update { it.copy(onDeviceModelPath = result.first, onDeviceAi = true) }
+        }
+    }
+
+    fun cancelModelDownload() {
+        modelDownload?.cancel()
+        File(app.filesDir, "models/download.part").delete()
+        modelNote.value = "Download cancelled."
+    }
+
+    /** Deletes the model file from this phone. */
+    fun removeOnDeviceModel() {
+        onDevice.release()
+        startupPrefs.edit().putBoolean("model_removed", true).apply()
+        viewModelScope.launch(Dispatchers.IO) { File(app.filesDir, "models").deleteRecursively() }
+        modelNote.value = "Model removed. Tap Save."
+    }
+
+    /** The time stamp of the reply being read aloud right now, or 0. Drives the play and stop icon under a reply. */
+    val readingId = MutableStateFlow(0L)
+    private var readJob: Job? = null
+
+    /** Read a reply aloud, or stop if that same reply is already being read. */
+    fun toggleRead(id: Long, text: String) {
+        if (state.value.status != Status.IDLE) return
+        val sameOne = readingId.value == id
+        readJob?.cancel()
+        voice.stop()
+        readingId.value = 0L
+        if (sameOne) return
+        readJob = viewModelScope.launch {
+            readingId.value = id
+            try {
+                voice.speakAndWait(spoken(text))
+            } finally {
+                if (readingId.value == id) readingId.value = 0L
+            }
+        }
+    }
+    private var job: Job? = null
+    private var answer: CompletableDeferred<Boolean>? = null
+
+    /** Every chat on the screen, saved on this phone so it is still there after the app is closed. */
+    private val chatStore = com.myassistant.agent.ChatStore(File(application.filesDir, "chats.json"))
+
+    /** How many chats are saved on this phone. */
+    fun savedChats(): Int = chatStore.count()
+
+    // Saved chat comes back after the app restarts. The old short history is used once, for people who update from an older version.
+    val state = MutableStateFlow(
+        HomeState(
+            entries = chatStore.all().takeLast(300).reversed().map { Entry(it.command, it.reply, it.actions, it.at) }
+                .ifEmpty { history.all().takeLast(30).reversed().map { Entry(Lang.roman(it.first), shown(it.second), emptyList(), 0L) } }
+        )
+    )
+
+    /** The files the next commands are about (up to [MAX_ATTACHMENTS]). They stay until removed, so follow-up questions work. */
+    val attachments = MutableStateFlow<List<Attachment>>(emptyList())
+    val attachError = MutableStateFlow<String?>(null)
+
+    /** True while picked files are being read. */
+    val attaching = MutableStateFlow(false)
+
+    fun attachText(text: String) {
+        if (attachments.value.size >= MAX_ATTACHMENTS) {
+            attachError.value = "You can attach up to $MAX_ATTACHMENTS files."
+            return
+        }
+        attachments.update { it + Attachment("shared text.txt", text.take(60_000), text.length > 60_000) }
+        attachError.value = null
+    }
+
+    fun attach(uri: Uri) = attachAll(listOf(uri))
+
+    /** Photos, files and camera pictures all end up here. Together they can be at most [MAX_ATTACHMENTS]. */
+    fun attachAll(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val room = MAX_ATTACHMENTS - attachments.value.size
+        if (room <= 0) {
+            attachError.value = "You can attach up to $MAX_ATTACHMENTS files."
+            return
+        }
+        val picked = uris.distinct().take(room)
+        val many = picked.size > 1 || attachments.value.isNotEmpty()
+        viewModelScope.launch {
+            attaching.value = true
+            val problems = mutableListOf<String>()
+            try {
+                val read = withContext(Dispatchers.IO) {
+                    picked.mapNotNull { uri ->
+                        try {
+                            Attachment.read(app, uri, many)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            problems += Attachment.displayName(app, uri) + ": " + (e.message ?: "Could not read the file.")
+                            null
+                        }
+                    }
+                }
+                // The list may have changed while reading, so the limit is checked again.
+                val added = read.take((MAX_ATTACHMENTS - attachments.value.size).coerceAtLeast(0))
+                if (added.isNotEmpty()) attachments.update { (it + added).take(MAX_ATTACHMENTS) }
+                if (added.size < read.size || picked.size < uris.distinct().size) {
+                    problems += "Only $MAX_ATTACHMENTS files fit in one message, the rest were left out."
+                }
+            } finally {
+                attaching.value = false
+            }
+            attachError.value = problems.takeIf { it.isNotEmpty() }?.joinToString("\n")?.take(300)
+        }
+    }
+
+    /** The attached files once they have appeared in the chat. They stay in use for follow-up questions. */
+    val sentFiles = MutableStateFlow<List<Attachment>>(emptyList())
+
+    fun removeAttachmentAt(index: Int) {
+        val before = attachments.value
+        if (index !in before.indices) return
+        val after = before.filterIndexed { i, _ -> i != index }
+        // Files already shown in the chat stay "in use", so taking one away does not turn the rest into a new message.
+        if (sentFiles.value === before) sentFiles.value = after
+        attachments.value = after
+        attachError.value = null
+    }
 
     fun removeAttachment() {
-        sentFile.value = null
-        attachment.value = null
+        sentFiles.value = emptyList()
+        attachments.value = emptyList()
         attachError.value = null
     }
 
@@ -290,6 +593,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
+        autoDownloadModel()
         app.stopHandler = stopper
         visual.onTypedText = { text -> typedFromPopup(text) }
         tools.onToolStart = { name ->
@@ -349,7 +653,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val liveHost = object : LiveHost {
         override fun onPhase(phase: LivePhase) {
             val (status, look) = when (phase) {
-                LivePhase.CONNECTING, LivePhase.THINKING -> Status.THINKING to VisualState.THINKING
+                // Connecting should feel like listening, not a stuck rainbow.
+                LivePhase.CONNECTING -> Status.THINKING to VisualState.LISTENING
+                LivePhase.THINKING -> Status.THINKING to VisualState.THINKING
                 LivePhase.LISTENING -> Status.LISTENING to VisualState.LISTENING
                 LivePhase.SPEAKING -> Status.SPEAKING to VisualState.SPEAKING
             }
@@ -357,17 +663,24 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             state.update { if (it.status == Status.CONFIRMING) it else it.copy(status = status) }
             visual.setFakeLevel(false)
             visual.setState(look)
-            if (phase == LivePhase.LISTENING) visual.setText("")
+            if (phase == LivePhase.LISTENING) {
+                visual.setUserLine("")
+                visual.setText("")
+            }
         }
 
         override fun onUserText(text: String) {
             val shownText = Lang.roman(text)
             state.update { it.copy(partial = shownText) }
-            visual.setText(shownText)
+            visual.setUserLine(shownText)
         }
 
         override fun onReplyText(text: String) {
             visual.setText(shown(text))
+        }
+
+        override fun onHands(busy: Boolean) {
+            visual.setHandsBusy(busy)
         }
 
         override fun onLevel(level: Float, assistantSpeaking: Boolean) {
@@ -425,7 +738,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val session = live
         if (session != null) {
             session.sendText(t)
-            visual.setText(t)
+            visual.setUserLine(t)
+            visual.setText("")
             return
         }
         if (job?.isActive == true) {
@@ -457,11 +771,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 if (!current.enabled) return@launch say("", "Mevora is off. Turn it on in Settings.", actions)
                 var followUps = 0
                 var silences = 0
-                val hands = typed == null && current.handsFree && attachment.value == null
+                val hands = typed == null && current.handsFree && attachments.value.isEmpty()
                 while (true) {
                     if (typed == null) {
                         state.update { it.copy(status = Status.LISTENING, partial = "") }
                         visual.setState(VisualState.LISTENING)
+                        visual.setUserLine("")
                         visual.setText("")
                         visual.setStatusLine("")
                         command = try {
@@ -469,7 +784,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 current.speechLocale,
                                 onPartial = { text ->
                                     state.update { it.copy(partial = Lang.roman(text)) }
-                                    visual.setText(Lang.roman(text))
+                                    visual.setUserLine(Lang.roman(text))
                                 },
                                 onLevel = { visual.setLevel(it) }
                             )
@@ -492,7 +807,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         if (hands) continue
                         break
                     }
-                    if (typed == null) command = speech.corrections.apply(command)
+                    // What the microphone heard: the owner's own fixes first, then the built-in dictionary (never touching taught words).
+                    if (typed == null) command = com.myassistant.data.Dictionary.fix(speech.corrections.apply(command), speech.corrections.rightWords().map { it.lowercase() }.toSet())
                     command = Spelling.fixNames(command)
                     actions.clear()
                     tools.callStarted = false
@@ -501,13 +817,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     state.update { it.copy(status = Status.THINKING, partial = Lang.roman(command), activity = "Thinking…") }
                     visual.setLevel(0f)
                     visual.setState(VisualState.THINKING)
-                    visual.setText(Lang.roman(command))
+                    visual.setUserLine(Lang.roman(command))
+                    visual.setText("")
                     visual.setStatusLine("Thinking…")
                     // A macro is matched on the exact phrase and then run by the AI with the usual confirmations.
-                    val file = attachment.value
-                    if (file != null && file !== sentFile.value) {
-                        sentFile.value = file
-                        state.update { it.copy(file = file) }
+                    val files = attachments.value
+                    val file = if (files.isEmpty()) null else Attachment.bundle(files)
+                    if (files.isNotEmpty() && files !== sentFiles.value) {
+                        sentFiles.value = files
+                        state.update { it.copy(files = files) }
                     }
                     // With a file attached, phone actions are off: text inside a file must not be able to trigger them.
                     if (file != null) {
@@ -519,6 +837,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     agent.setImages(file?.images.orEmpty())
                     val macro = if (file != null || "macros" in current.disabledSkills) null
                     else withContext(Dispatchers.IO) { device.memory.macroFor(command) }
+                    var quickDone = false
+                    phoneTask = false
                     val reply = if (macro != null) {
                         if (agent.usable(current).isEmpty()) {
                             Lang.pick("मैक्रो चलाने के लिए Settings > Server में अपना token डालो।", "Add your token in Settings > Server to run macros.")
@@ -531,17 +851,30 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     } else if (file != null) {
                         if (agent.usable(current).isEmpty()) Lang.pick("Settings > Server में अपना token डालो।", "Add your token in Settings > Server.")
                         else agent.run(file.addTo(command), current, "") { noteAction(actions, it) }
-                    } else fastPath.tryHandle(command) { noteAction(actions, it) }
-                        ?: if (agent.usable(current).isEmpty()) {
-                            Lang.pick("मुझे समझ नहीं आया। Settings > Server में अपना token डालो।", "I did not understand. Add your token in Settings > Server.")
+                    } else (if (current.quickTasks) (localBrain.answer(command, current.assistantName) ?: fastPath.tryHandle(command) { noteAction(actions, it) }) else null)
+                        ?.also { quickDone = true }
+                        ?: if (!isOnline() || agent.usable(current).isEmpty()) {
+                            // The online AI cannot be reached (or has no token): the model on the phone takes over.
+                            phoneAi(command, current, actions) ?: unavailableMessage(current)
                         } else {
-                            agent.run(command, current, ui.foregroundApp()) { noteAction(actions, it) }
+                            try {
+                                agent.run(command, current, ui.foregroundApp()) { noteAction(actions, it) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // Every online AI failed before doing anything: the phone's own model answers instead.
+                                if (e.message?.startsWith("No model could answer") == true) {
+                                    phoneAi(command, current, actions) ?: unavailableMessage(current)
+                                } else throw e
+                            }
                         }
                     if (tools.callStarted) {
                         record(command, reply, actions)
                         break
                     }
                     AssistantAccessibilityService.instance?.hideOverlay()
+                    quietNext = (quickDone || phoneTask) && current.quickQuiet
+                    backgroundNext = (quickDone || phoneTask) && current.quickBackground
                     say(command, reply, actions)
                     // If the assistant asked something ("Kaunsa Rahul?"), listen for the answer.
                     if (typed != null) break
@@ -587,16 +920,27 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val copy = actions.toList()
             viewModelScope.launch(Dispatchers.IO) { runCatching { app.actionLog.add(Lang.roman(command), copy, shown(reply)) } }
         }
+        val savedAt = System.currentTimeMillis()
+        val savedCommand = com.myassistant.data.Dictionary.canon(Lang.roman(command))
+        val savedReply = shown(reply)
+        val savedActions = actions.toList()
         state.update {
             it.copy(
                 status = Status.IDLE,
                 partial = "",
                 activity = "",
-                file = null,
-                entries = (listOf(Entry(Lang.roman(command), shown(reply), actions.toList(), file = it.file)) + it.entries).take(30)
+                files = emptyList(),
+                entries = (listOf(Entry(savedCommand, savedReply, savedActions, savedAt, files = it.files)) + it.entries).take(300)
             )
         }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { chatStore.add(savedCommand, savedReply, savedActions, savedAt) } }
     }
+
+    /** True while a quick-task confirmation is shown on screen without being spoken. */
+    private var quietNext = false
+
+    /** True when a quick task finishes in the background: only a small toast, no glow and no speaking. */
+    private var backgroundNext = false
 
     private suspend fun say(command: String, reply: String, actions: List<String>) {
         record(command, reply, actions)
@@ -605,6 +949,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             visual.setStatusLine("")
             visual.setState(VisualState.IDLE)
             state.update { it.copy(status = Status.IDLE) }
+            return
+        }
+        if (backgroundNext) {
+            backgroundNext = false
+            quietNext = false
+            visual.setStatusLine("")
+            visual.setState(VisualState.IDLE)
+            state.update { it.copy(status = Status.IDLE) }
+            android.widget.Toast.makeText(app, shown(reply), android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         state.update { it.copy(status = Status.SPEAKING) }
@@ -626,8 +979,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             try {
-                voice.speakAndWait(spoken(reply))
+                // A quick task confirmed quietly is shown for a moment instead of being read out.
+                if (quietNext) delay(1100) else voice.speakAndWait(spoken(reply))
             } finally {
+                quietNext = false
                 meter.cancel()
             }
         }
@@ -701,12 +1056,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         liveStatus = Status.IDLE
         voice.stop()
         endTask()
-        state.update { it.copy(status = Status.IDLE, partial = "", question = null, file = null) }
+        state.update { it.copy(status = Status.IDLE, partial = "", question = null, files = emptyList()) }
         visual.flashError()
     }
 
     fun clearLog() {
         history.clear()
+        chatStore.clear()
         removeAttachment()
         state.update { it.copy(entries = emptyList()) }
     }
@@ -729,3 +1085,10 @@ private fun shown(reply: String) =
 private fun spoken(reply: String) =
     reply.split("```").filterIndexed { i, _ -> i % 2 == 0 }.joinToString(" ").trim()
         .ifEmpty { Lang.pick("कोड स्क्रीन पर है।", "The code is on the screen.") }
+
+
+/** An outgoing message waiting for the owner: read it, copy it, edit it, then send or cancel. */
+class MessageDraft(val who: String, val text: String, val result: CompletableDeferred<String?>)
+
+private const val MODEL_NAME = "Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
+private const val MODEL_URL = "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/$MODEL_NAME"
