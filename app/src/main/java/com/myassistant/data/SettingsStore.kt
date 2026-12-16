@@ -52,7 +52,7 @@ enum class InAppGlow(val label: String) { BRIEF("First 2 seconds"), ALWAYS("Alwa
 enum class WakeEngineType(val label: String) { OFFLINE("Offline (no key)"), PICOVOICE("Picovoice (needs key)") }
 
 data class Settings(
-    val assistantName: String = "Jarvis",
+    val assistantName: String = "Mevora",
     val personality: String = "Short and friendly",
     val enabled: Boolean = true,
     val speechLocale: String = "en-IN",
@@ -67,6 +67,8 @@ data class Settings(
     val allowedApps: Set<String> = UiPolicy.defaultAllowed,
     /** Keep listening after each command. */
     val handsFree: Boolean = true,
+    /** Mevora Nano picked: answer only with the model on this phone. */
+    val offlineOnly: Boolean = false,
     /** Simple commands (alarm, timer, reminder, volume, lists, spending...) run at once from rules, with no AI wait. */
     val quickTasks: Boolean = true,
     /** Quick tasks are confirmed on screen only, without speaking. */
@@ -181,6 +183,7 @@ class SettingsStore(private val context: Context) {
         val disabledProviders = stringSetPreferencesKey("disabled_providers")
         val allowedApps = stringSetPreferencesKey("allowed_apps")
         val handsFree = booleanPreferencesKey("hands_free")
+        val offlineOnly = booleanPreferencesKey("offline_only")
         val quickTasks = booleanPreferencesKey("quick_tasks")
         val quickQuiet = booleanPreferencesKey("quick_quiet")
         val quickBackground = booleanPreferencesKey("quick_background")
@@ -224,7 +227,7 @@ class SettingsStore(private val context: Context) {
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         val d = Settings()
         Settings(
-            assistantName = p[Keys.name]?.takeUnless { it.isBlank() } ?: d.assistantName,
+            assistantName = p[Keys.name]?.takeUnless { it.isBlank() || it == "Jarvis" } ?: d.assistantName,
             personality = p[Keys.personality] ?: d.personality,
             enabled = p[Keys.enabled] ?: d.enabled,
             speechLocale = p[Keys.speechLocale] ?: d.speechLocale,
@@ -236,6 +239,7 @@ class SettingsStore(private val context: Context) {
             disabledProviders = p[Keys.disabledProviders] ?: d.disabledProviders,
             allowedApps = p[Keys.allowedApps] ?: d.allowedApps,
             handsFree = p[Keys.handsFree] ?: d.handsFree,
+            offlineOnly = p[Keys.offlineOnly] ?: d.offlineOnly,
             quickTasks = p[Keys.quickTasks] ?: d.quickTasks,
             quickQuiet = p[Keys.quickQuiet] ?: d.quickQuiet,
             quickBackground = p[Keys.quickBackground] ?: d.quickBackground,
@@ -291,6 +295,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.disabledProviders] = s.disabledProviders
             p[Keys.allowedApps] = s.allowedApps
             p[Keys.handsFree] = s.handsFree
+            p[Keys.offlineOnly] = s.offlineOnly
             p[Keys.quickTasks] = s.quickTasks
             p[Keys.quickQuiet] = s.quickQuiet
             p[Keys.quickBackground] = s.quickBackground

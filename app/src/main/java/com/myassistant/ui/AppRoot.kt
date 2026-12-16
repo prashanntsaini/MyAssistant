@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +59,15 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
     AppTheme {
         BackHandler(enabled = screen != Screen.HOME) { up() }
         StartupPermissions()
-        Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
+        val ask by viewModel.askDownload.collectAsState()
+        if (ask) AlertDialog(
+            onDismissRequest = { viewModel.answerDownload(false) },
+            title = { Text("Download Mevora Nano?") },
+            text = { Text("Do you want to download this model? It is about 550 MB (Wi-Fi or mobile data) and works without internet.") },
+            confirmButton = { TextButton(onClick = { viewModel.answerDownload(true) }) { Text("Download") } },
+            dismissButton = { TextButton(onClick = { viewModel.answerDownload(false) }) { Text("Not now") } }
+        )
+        Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
         GlassBackdrop {
         Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {

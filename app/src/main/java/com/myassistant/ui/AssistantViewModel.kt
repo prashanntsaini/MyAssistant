@@ -196,8 +196,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा। फ़ोन का अपना AI डाउनलोड हो रहा है ($note)। थोड़ी देर बाद फिर पूछो।",
                     "I cannot reach the internet right now. The phone's own AI is still downloading ($note). Ask again in a little while.")
             s.onDeviceModelPath.isBlank() ->
-                Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा। फ़ोन का अपना AI अभी तैयार नहीं है; Wi-Fi मिलते ही अपने आप डाउनलोड होगा।",
-                    "I cannot reach the internet right now. The phone's own AI is not ready yet; it downloads by itself when Wi-Fi is available.")
+                Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा। फ़ोन का अपना AI अभी तैयार नहीं है; Wi-Fi मिलते ही Settings से डाउनलोड कर सकते हो।",
+                    "I cannot reach the internet right now. The phone's own AI is not ready yet; it can be downloaded from Settings.")
             else ->
                 Lang.pick("अभी इंटरनेट से जुड़ नहीं पा रहा और फ़ोन का AI इस सवाल का जवाब नहीं बना पाया। दोबारा पूछो या थोड़ी देर बाद कोशिश करो।",
                     "I cannot reach the internet right now and the phone's AI could not write this answer. Please ask again or try in a little while.")
@@ -259,9 +259,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private var modelDownload: Job? = null
+    /** True while the first-start question "download the model?" is on screen. */
+    val askDownload = MutableStateFlow(false)
+    fun answerDownload(yes: Boolean) {
+        askDownload.value = false
+        startupPrefs.edit().putBoolean("asked", true).apply()
+        if (yes) downloadOnDeviceModel()
+    }
     private val startupPrefs = app.getSharedPreferences("startup", android.content.Context.MODE_PRIVATE)
 
-    /** At app start: if the phone has no model yet, download it by itself on Wi-Fi (never on mobile data). */
+    /** At app start: if the phone has no model yet, download it by itself on Wi-Fi or mobile data (not while roaming). */
     private fun autoDownloadModel() {
         viewModelScope.launch {
             val s = app.settings.settings.first()
@@ -273,8 +280,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
-            val usable = runCatching { cm != null && cm.activeNetwork != null && !cm.isActiveNetworkMetered }.getOrDefault(false)
-            if (usable) downloadOnDeviceModel() else modelNote.value = "The phone's own AI will download when Wi-Fi is available."
+            val usable = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork)?.let {
+                it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+            } == true }.getOrDefault(false)
+            if (usable && !startupPrefs.getBoolean("asked", false)) askDownload.value = true
         }
     }
 
@@ -853,7 +863,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         else agent.run(file.addTo(command), current, "") { noteAction(actions, it) }
                     } else (if (current.quickTasks) (localBrain.answer(command, current.assistantName) ?: fastPath.tryHandle(command) { noteAction(actions, it) }) else null)
                         ?.also { quickDone = true }
-                        ?: if (!isOnline() || agent.usable(current).isEmpty()) {
+                        ?: if (current.offlineOnly || !isOnline() || agent.usable(current).isEmpty()) {
                             // The online AI cannot be reached (or has no token): the model on the phone takes over.
                             phoneAi(command, current, actions) ?: unavailableMessage(current)
                         } else {

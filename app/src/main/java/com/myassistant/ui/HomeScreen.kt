@@ -235,8 +235,13 @@ fun HomeScreen(
     ) {
         TopBar(
             selected = settings.orderedProviders().first(),
+            offline = settings.offlineOnly,
+            onOffline = {
+                viewModel.update { it.copy(offlineOnly = true, onDeviceAi = true) }
+                if (settings.onDeviceModelPath.isBlank()) viewModel.downloadOnDeviceModel()
+            },
             modelEnabled = !busy,
-            onPick = { p -> viewModel.update { it.select(p) } },
+            onPick = { p -> viewModel.update { it.select(p).copy(offlineOnly = false) } },
             canClear = chat.isNotEmpty() && !busy,
             onClear = viewModel::clearLog,
             onSettings = onSettings
@@ -312,6 +317,13 @@ private fun Note(text: String, error: Boolean) {
     )
 }
 
+private fun icon(p: Provider) = when (p) {
+    Provider.GEMINI -> "⚡"
+    Provider.GROQ -> "🚀"
+    Provider.OPENROUTER -> "🧩"
+    Provider.ULTRA -> "💡"
+}
+
 private fun about(p: Provider) = when (p) {
     Provider.GEMINI -> "Fast everyday answers, reads photos and PDFs"
     Provider.GROQ -> "Quick chat and commands"
@@ -324,6 +336,8 @@ private fun about(p: Provider) = when (p) {
 @Composable
 private fun TopBar(
     selected: Provider,
+    offline: Boolean,
+    onOffline: () -> Unit,
     modelEnabled: Boolean,
     onPick: (Provider) -> Unit,
     canClear: Boolean,
@@ -339,7 +353,7 @@ private fun TopBar(
     ) {
         AssistantOrb(22.dp, modifier = Modifier.padding(start = 8.dp))
         TextButton(onClick = { open = true }, enabled = modelEnabled) {
-            Text(selected.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(if (offline) "Mevora Nano" else selected.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Change model", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.weight(1f))
@@ -354,8 +368,24 @@ private fun TopBar(
     ModalBottomSheet(onDismissRequest = { open = false }, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
             Text("Choose a model", Modifier.padding(12.dp), style = MaterialTheme.typography.titleMedium)
+            Surface(
+                onClick = { onOffline(); open = false },
+                shape = RoundedCornerShape(14.dp),
+                color = if (offline) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("📴", Modifier.padding(end = 14.dp), style = MaterialTheme.typography.titleLarge)
+                    Column(Modifier.weight(1f)) {
+                        Text("Mevora Nano", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text("Offline · runs on this phone, no internet", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (offline) Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.size(20.dp))
+                }
+            }
             Provider.entries.forEach { p ->
-                val chosen = p == selected
+                val chosen = !offline && p == selected
                 Surface(
                     onClick = {
                         onPick(p)
@@ -367,6 +397,7 @@ private fun TopBar(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(icon(p), Modifier.padding(end = 14.dp), style = MaterialTheme.typography.titleLarge)
                         Column(Modifier.weight(1f)) {
                             Text(p.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(about(p), style = MaterialTheme.typography.bodySmall,

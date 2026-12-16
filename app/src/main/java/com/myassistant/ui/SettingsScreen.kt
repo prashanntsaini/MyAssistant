@@ -147,7 +147,7 @@ fun SettingsScreen(
     val page = Page.entries.firstOrNull { it.name == pageName } ?: Page.MAIN
 
     val commit: () -> Unit = {
-        val edited = draft.copy(assistantName = draft.assistantName.trim().ifEmpty { "Jarvis" })
+        val edited = draft.copy(assistantName = draft.assistantName.trim().ifEmpty { "Mevora" })
         if (wakeKey != savedWakeKey) {
             viewModel.setWakeKey(wakeKey)
             savedWakeKey = wakeKey
@@ -186,7 +186,7 @@ fun SettingsScreen(
             .systemBarsPadding()
             .imePadding()
     ) {
-        PageHeader(page.title) {
+        PageHeader(page.title, info = { if (page == Page.MAIN) InfoMenu(versionName) { open(Page.PRIVACY) } }) {
             if (page == Page.MAIN) {
                 onBack()
             } else {
@@ -276,7 +276,7 @@ fun SettingsScreen(
 // ---- Instagram-style building blocks ----
 
 @Composable
-private fun PageHeader(title: String, onBack: () -> Unit) {
+private fun PageHeader(title: String, info: @Composable () -> Unit = {}, onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -286,6 +286,8 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.weight(1f))
+        info()
     }
 }
 
@@ -679,7 +681,7 @@ private fun ScreenPage(draft: Settings, viewModel: AssistantViewModel, onChange:
     SwitchRow("Quick tasks in background", "Small jobs finish silently in the background: no glow, no voice, only a small message at the bottom", draft.quickBackground) {
         onChange(draft.copy(quickBackground = it))
     }
-    SwitchRow("Small AI on this phone", "A small AI on the phone. It downloads by itself on Wi-Fi and works only when the online AI cannot be reached: it then does simple tasks and writes full answers without internet", draft.onDeviceAi) {
+    SwitchRow("Small AI on this phone", "A small AI on the phone. It downloads by itself (Wi-Fi or mobile data, about 550 MB) and works only when the online AI cannot be reached: it then does simple tasks and writes full answers without internet", draft.onDeviceAi) {
         onChange(draft.copy(onDeviceAi = it))
     }
     val modelName = draft.onDeviceModelPath.substringAfterLast('/')
@@ -689,7 +691,7 @@ private fun ScreenPage(draft: Settings, viewModel: AssistantViewModel, onChange:
     )
     if (modelName.isBlank()) {
         androidx.compose.material3.Button(onClick = { viewModel.downloadOnDeviceModel() }) { Text("Download model (about 550 MB)") }
-        Hint("Best on Wi-Fi. It downloads inside the app, switches the small AI on and needs no file picking. Free Qwen 2.5 0.5B model (Apache-2.0 licence).")
+        Hint("Works on Wi-Fi and mobile data (uses about 550 MB). It downloads inside the app, switches the small AI on and needs no file picking. Free Qwen 2.5 0.5B model (Apache-2.0 licence).")
         if (modelNote.startsWith("Downloading") || modelNote.startsWith("Starting")) {
             androidx.compose.material3.OutlinedButton(onClick = { viewModel.cancelModelDownload() }) { Text("Cancel download") }
         }
@@ -813,7 +815,32 @@ private fun AboutPage(viewModel: AssistantViewModel, name: String, versionName: 
         }
     }
     InfoRow("Version", versionName)
-    InfoRow("Build", versionCode.toString())
+    val context = LocalContext.current
+    val dev = remember { context.getSharedPreferences("startup", android.content.Context.MODE_PRIVATE) }
+    var developer by remember { mutableStateOf(dev.getBoolean("developer", false)) }
+    var taps by remember { mutableStateOf(0) }
+    Box(Modifier.fillMaxWidth().clickable {
+        if (developer) return@clickable
+        taps++
+        if (taps >= 7) {
+            developer = true
+            dev.edit().putBoolean("developer", true).apply()
+            android.widget.Toast.makeText(context, "You are now a developer!", android.widget.Toast.LENGTH_SHORT).show()
+        } else if (taps >= 4) {
+            android.widget.Toast.makeText(context, "${7 - taps} more taps", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }) { InfoRow("Build", versionCode.toString()) }
+    if (developer) {
+        val s by viewModel.settings.collectAsStateWithLifecycle()
+        val note by viewModel.modelNote.collectAsStateWithLifecycle()
+        Text("Developer options", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        InfoRow("Phone", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        InfoRow("Android API", android.os.Build.VERSION.SDK_INT.toString())
+        InfoRow("Offline model", s.onDeviceModelPath.substringAfterLast('/').ifBlank { "Not downloaded" })
+        if (note.isNotBlank()) Hint(note)
+        OutlinedButton(onClick = { viewModel.askDownload.value = true }) { Text("Show download popup") }
+        TextButton(onClick = { developer = false; taps = 0; dev.edit().putBoolean("developer", false).apply() }) { Text("Turn off developer options") }
+    }
     InfoRow("Chats saved on this phone", chats.toString())
     InfoRow("Dictionary words", if (dictionaryWords > 0) "%,d".format(dictionaryWords) else "Loading…")
     InfoRow("Spelling fixes", if (com.myassistant.data.Dictionary.variantCount > 0) com.myassistant.data.Dictionary.variantCount.toString() else "Loading…")
@@ -835,5 +862,41 @@ private fun AboutPage(viewModel: AssistantViewModel, name: String, versionName: 
             }) { Text("Delete") }
             TextButton(onClick = { confirm = false }) { Text("Cancel") }
         }
+    }
+}
+
+/** The "i" button on the main Settings page. */
+@Composable
+private fun InfoMenu(version: String, onPrivacy: () -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<Pair<String, String>?>(null) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.Info, contentDescription = "Info") }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(24.dp)) {
+            fun show(title: String, body: String) { open = false; page = title to body }
+            @Composable
+            fun row(label: String, onClick: () -> Unit) =
+                androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = onClick)
+            row("Report app issue") {
+                open = false
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, "Mevora $version issue (${android.os.Build.MODEL}): ")
+                context.startActivity(android.content.Intent.createChooser(send, "Report app issue"))
+            }
+            row("Help center") { show("Help", "Tap the model name to switch models. Mevora Nano works offline after its download. Permissions are under Settings > Permissions.") }
+            row("Terms of use") { show("Terms of use", "Mevora can make mistakes. Check important answers. You are responsible for the messages and calls you confirm.") }
+            row("Privacy policy") { open = false; onPrivacy() }
+            row("Licenses") { show("Licenses", "Qwen 2.5 0.5B model: Apache-2.0. OkHttp, AndroidX and MediaPipe: Apache-2.0.") }
+            row("Mevora for Android $version") { open = false }
+        }
+    }
+    page?.let { (title, body) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { page = null },
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = { TextButton(onClick = { page = null }) { Text("OK") } }
+        )
     }
 }

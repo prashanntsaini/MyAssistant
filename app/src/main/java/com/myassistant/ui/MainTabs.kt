@@ -1,5 +1,16 @@
 package com.myassistant.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -48,17 +59,52 @@ fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermission
                 else -> Page("Life") { LifeTab() }
             }
         }
-        if (!keyboard) NavigationBar(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).glass(RoundedCornerShape(28.dp), strong = true),
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp
+        if (!keyboard) FloatingTabs(tabs, tab) { tab = it }
+    }
+}
+
+/** A floating glass pill. The bubble slides to the tapped tab, or follows a finger dragged along the bar. */
+@Composable
+private fun FloatingTabs(
+    tabs: List<Pair<String, androidx.compose.ui.graphics.vector.ImageVector>>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    var finger by remember { mutableStateOf<Float?>(null) }
+    val select by androidx.compose.runtime.rememberUpdatedState(onSelect)
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)
+            .fillMaxWidth().height(64.dp).glass(RoundedCornerShape(32.dp), strong = true).padding(4.dp)
+    ) {
+        val item = maxWidth / tabs.size
+        val px = with(LocalDensity.current) { item.toPx() }
+        val last = tabs.size - 1
+        val target = finger?.let { (it / px - 0.5f).coerceIn(0f, last.toFloat()) } ?: selected.toFloat()
+        val position by animateFloatAsState(target, spring(dampingRatio = 0.7f, stiffness = 500f), label = "bubble")
+        val scale by animateFloatAsState(if (finger != null) 1.12f else 1f, label = "swell")
+        Box(
+            Modifier.offset(x = item * position).width(item).fillMaxHeight()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+        )
+        Row(
+            Modifier.fillMaxSize().pointerInput(px) {
+                detectHorizontalDragGestures(
+                    onDragStart = { finger = it.x },
+                    onDragEnd = { finger?.let { x -> select((x / px).toInt().coerceIn(0, last)) }; finger = null },
+                    onDragCancel = { finger = null }
+                ) { change, _ -> finger = change.position.x }
+            }
         ) {
             tabs.forEachIndexed { i, (name, icon) ->
-                NavigationBarItem(
-                    selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) },
-                    label = { Text(name, maxLines = 1) }, alwaysShowLabel = true,
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
-                )
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).clickable { select(i) },
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(icon, null)
+                    Text(name, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }
