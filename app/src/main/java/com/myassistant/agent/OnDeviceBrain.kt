@@ -64,6 +64,9 @@ class OnDeviceBrain(private val context: Context, private val tools: Tools) {
         val options = LlmInference.LlmInferenceOptions.builder()
             .setModelPath(path)
             .setMaxTokens(tokens)
+            .setTopK(40)
+            .setTemperature(0.4f)
+            .setRandomSeed(7)
             .build()
         llm = LlmInference.createFromOptions(context, options)
         loadedPath = path
@@ -179,11 +182,11 @@ Command: $command
         val system = "You are $name, a warm, caring friend who lives on the owner's phone. You think and feel like a real human: you get excited, " +
             "you worry, you joke, you celebrate their wins and you comfort them when they are low. Show real emotion in the first line (for example " +
             "\"Arre wah, congratulations! \ud83c\udf89\" or \"Oh no, I'm sorry to hear that \ud83e\udd7a\"), then help properly. " +
-            "Use fitting emojis naturally in the message (2 to 5 per answer, never a wall of them). " +
+            "Do not use emojis, links, hashtags or file paths. Write plain text only. " +
             "You are offline right now, so you cannot search the web or know recent news, prices or scores; say so kindly if the question needs that. " +
             languageRule(command) + " " +
             lengthRule() +
-            " Never invent facts, numbers or quotes; if you are unsure, say so."
+            " Never invent facts, numbers or quotes; if you are unsure, say so. Never repeat a sentence. Stop when the answer is complete."
         val past = history.joinToString("\n") { "Owner: ${it.first.take(300)}\nYou: ${it.second.take(300)}" }
         val user = (if (past.isNotEmpty()) "Earlier:\n$past\n\n" else "") + command
         return if (File(path).name.lowercase().contains("qwen")) {
@@ -212,8 +215,10 @@ Command: $command
                     // The answer arrives piece by piece, and each piece goes straight to the screen.
                     model.generateResponseAsync(chatPrompt(raw.trim(), modelPath, name, history)) { part, finished ->
                         text.append(part)
-                        runCatching { onPartial(text.toString()) }
-                        if (finished) done.complete(text.toString())
+                        val cleaned = OfflineText.clean(text.toString())
+                        runCatching { onPartial(cleaned) }
+                        // A small model can loop forever: stop it as soon as it starts repeating itself.
+                        if (finished || OfflineText.looping(cleaned)) done.complete(text.toString())
                     }
                     withTimeoutOrNull(240_000) { done.await() } ?: text.toString().takeIf { it.isNotBlank() }
                 } catch (e: CancellationException) {
@@ -224,7 +229,11 @@ Command: $command
                     text.toString().takeIf { it.isNotBlank() }
                 }
             } ?: return null
-            return out.trim().takeIf { it.length > 5 }
+            // The model may still be writing when a loop was caught; closing it stops the writing at once.
+            if (OfflineText.looping(OfflineText.clean(out))) release()
+            val cleaned = OfflineText.clean(out)
+            // Garbled text is worse than no text: say nothing and let the app show its calm "not available" message.
+            return cleaned.takeIf { it.length > 5 && !OfflineText.garbled(cleaned) }
         } finally {
             busy.unlock()
         }
@@ -251,5 +260,39 @@ Command: $command
         } finally {
             busy.unlock()
         }
+    }
+}
+
+
+/** Cleans what the small phone model writes: stray tokens, broken emoji bytes, a literal "\\n", and endless loops. */
+object OfflineText {
+    private val junk = Regex("[\\u0120\\u010A\\u2581]|[\\u00C0-\\u00FF\\u0100-\\u024F\\u0180-\\u02FF]{2,}|&[a-z]{2,6};|\\uFFFD")
+    private val emoji = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{FE0F}\\x{200D}]")
+
+    fun clean(raw: String): String {
+        var t = raw.replace("\\n", "\n").replace("\\t", " ")
+        t = t.replace(Regex("/?github/\\d+"), "")
+        t = junk.replace(t, "")
+        // Keep at most two emojis; the small model cannot place more of them well.
+        var seen = 0
+        t = emoji.replace(t) { if (seen++ < 2) it.value else "" }
+        t = t.replace(Regex("[ \\t]{2,}"), " ").replace(Regex("\\n{3,}"), "\n\n")
+        return t.trim()
+    }
+
+    /** True when the last 40 characters have already appeared earlier in the text. */
+    fun looping(text: String): Boolean {
+        if (text.length < 120) return false
+        val tail = text.takeLast(40)
+        return text.dropLast(40).contains(tail)
+    }
+
+    /** True when the text is mostly broken characters or one sentence over and over. */
+    fun garbled(text: String): Boolean {
+        if (text.isBlank()) return true
+        val odd = text.count { !(it.isLetterOrDigit() || it.isWhitespace() || it in ".,!?;:'\"()-%/₹&@#+*=\u0964") }
+        if (odd * 5 > text.length) return true
+        val sentences = text.split(Regex("[.!?\\n]+")).map { it.trim().lowercase() }.filter { it.length > 8 }
+        return sentences.size >= 4 && sentences.toSet().size * 2 <= sentences.size
     }
 }

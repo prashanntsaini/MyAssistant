@@ -155,7 +155,7 @@ data class Settings(
     val replyLength: ReplyLength = ReplyLength.NORMAL,
     val replyLanguage: ReplyLanguage = ReplyLanguage.AUTO,
     val emojis: Boolean = true,
-    val speakReplies: SpeakReplies = SpeakReplies.ALWAYS,
+    val speakReplies: SpeakReplies = SpeakReplies.VOICE_ONLY,
     val perfMode: PerfMode = PerfMode.AUTO,
     /** Open the connection to the server and load the phone's AI early, so the first answer does not wait. */
     val preConnect: Boolean = true

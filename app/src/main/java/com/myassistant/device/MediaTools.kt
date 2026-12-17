@@ -64,13 +64,33 @@ class MediaTools(private val context: Context) {
         return out
     }
 
+    /**
+     * Plays a song on Spotify (or YouTube Music) in one go.
+     * 1) If the music app is already running and notification access is on, the request goes straight to its
+     *    media session, so the song starts in the background and the screen stays where it is.
+     * 2) Otherwise the music app is asked to play it with one search intent.
+     */
     fun play(song: String, app: String): ActionResult {
+        val query = song.trim()
+        if (query.isEmpty()) return ActionResult(false, "Which song should I play?")
         val pkg = if (app.contains("youtube", ignoreCase = true)) "com.google.android.apps.youtube.music" else "com.spotify.music"
+        if (playInBackground(pkg, query)) return ActionResult(true, "Playing $query.")
         val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-            .setPackage(pkg).putExtra(SearchManager.QUERY, song).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .setPackage(pkg)
+            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            .putExtra(SearchManager.QUERY, query)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         return runCatching {
             context.startActivity(intent)
-            ActionResult(true, "Asked the music app to play $song.")
+            ActionResult(true, "Playing $query.")
         }.getOrElse { ActionResult(false, "That music app is not available. Use youtube_search instead.") }
     }
+
+    private fun playInBackground(pkg: String, query: String): Boolean = runCatching {
+        val manager = context.getSystemService(android.media.session.MediaSessionManager::class.java) ?: return false
+        val listener = android.content.ComponentName(context, AssistantNotificationListener::class.java)
+        val session = manager.getActiveSessions(listener).firstOrNull { it.packageName == pkg } ?: return false
+        session.transportControls.playFromSearch(query, android.os.Bundle())
+        true
+    }.getOrDefault(false)
 }

@@ -855,7 +855,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         typedCommand = typed != null
         voice.stop()
         visual.cancelPreview()
-        beginTask()
+        // A typed message needs no microphone service, so no "Mevora is working" notification appears.
+        beginTask(withService = typed == null)
         job = viewModelScope.launch {
             var command = typed.orEmpty()
             val actions = mutableListOf<String>()
@@ -992,10 +993,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         state.update { if (it.status == Status.THINKING) it.copy(activity = next) else it }
     }
 
-    private fun beginTask() {
+    private fun beginTask(withService: Boolean = true) {
         active.value = true
         app.taskActive = true
-        if (app.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+        if (withService && app.hasPermission(Manifest.permission.RECORD_AUDIO)) {
             runCatching { app.startService(Intent(app, TaskService::class.java)) }
         }
     }
@@ -1055,7 +1056,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             visual.setStatusLine("")
             visual.setState(VisualState.IDLE)
             state.update { it.copy(status = Status.IDLE) }
-            android.widget.Toast.makeText(app, shown(reply), android.widget.Toast.LENGTH_SHORT).show()
+            // A typed message already shows its answer in the chat, so no pop-up. A spoken one gets a small note.
+            if (!typedCommand) android.widget.Toast.makeText(app, shown(reply), android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         state.update { it.copy(status = Status.SPEAKING) }
@@ -1078,11 +1080,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             try {
                 // A quick task confirmed quietly is shown for a moment instead of being read out.
-                val mute = when (app.latestSettings.speakReplies) {
-                    com.myassistant.data.SpeakReplies.ALWAYS -> false
-                    com.myassistant.data.SpeakReplies.VOICE_ONLY -> typedCommand
-                    com.myassistant.data.SpeakReplies.NEVER -> true
-                }
+                // Spoken out loud only when the owner spoke; a typed message always gets a silent, written answer.
+                val mute = typedCommand || app.latestSettings.speakReplies == com.myassistant.data.SpeakReplies.NEVER
                 // A silent reply stays on screen for a moment, longer when it is long, instead of being read out.
                 if (mute) delay((900 + reply.length * 12L).coerceAtMost(6000L))
                 else if (quietNext) delay(1100) else voice.speakAndWait(spoken(reply))

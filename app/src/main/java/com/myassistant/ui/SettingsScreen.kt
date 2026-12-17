@@ -739,7 +739,7 @@ private fun RepliesPage(draft: Settings, onChange: (Settings) -> Unit) {
     ChipRow(SpeakReplies.entries, { draft.speakReplies == it }, { it.label }) { onChange(draft.copy(speakReplies = it)) }
     Hint("\"Only after I speak\" keeps answers to typed messages silent, which is handy in meetings and at night.")
     OutlinedButton(onClick = {
-        onChange(draft.copy(replyLanguage = ReplyLanguage.AUTO, replyLength = ReplyLength.NORMAL, emojis = true, speakReplies = SpeakReplies.ALWAYS))
+        onChange(draft.copy(replyLanguage = ReplyLanguage.AUTO, replyLength = ReplyLength.NORMAL, emojis = true, speakReplies = SpeakReplies.VOICE_ONLY))
     }, modifier = Modifier.fillMaxWidth()) { Text("Reset reply settings") }
 }
 

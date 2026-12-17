@@ -215,7 +215,11 @@ fun HomeScreen(
 
     val sendView = androidx.compose.ui.platform.LocalView.current
     var kbOpen by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun send() {
+        // The keyboard closes after sending and does not pop up again by itself.
+        focusManager.clearFocus()
+        kbOpen = false
         if (DevPrefs.sendHaptic.value) sendView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
         val text = typed.trim().ifEmpty {
             when {

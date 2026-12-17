@@ -26,6 +26,15 @@ class FastPath(private val tools: Tools) {
     private val torch2 = Regex("^(?:flash ?light|torch|टॉर्च|फ्लैशलाइट)(?: ko)? (on|off|chalu|band|चालू|बंद)(?: karo| kar do| करो| कर दो)?$")
     private val media1 = Regex("^(pause|resume|next|previous)(?: (?:music|song|gaana|video))?(?: karo| kar do)?$")
     private val media2 = Regex("^(?:music|gaana|song) (pause|play|next|previous)(?: karo| kar do)?$")
+    /** "Ve Mahi song chala do", "gaana Pagal chalao", "play Pagal on spotify", "spotify par Pagal chala do". */
+    private val songWords = "(?:song|songs|gaana|gana|gaane|gaan|music)"
+    private val playVerbs = "(?:chala do|chala de|chala dijiye|chalao|chalado|play karo|play kar do|play kar de|baja do|bajao|laga do|lagao|sunao|sunana)"
+    private val song1 = Regex("^(?:spotify\\s+(?:pe|par|me|mein)\\s+)?(.+?)\\s+$songWords\\s+(?:spotify\\s+(?:pe|par|me|mein)\\s+)?$playVerbs$")
+    private val song2 = Regex("^(?:spotify\\s+(?:pe|par|me|mein)\\s+)?$songWords\\s+(.+?)\\s+$playVerbs$")
+    private val song3 = Regex("^spotify\\s+(?:pe|par|me|mein)\\s+(.+?)\\s+$playVerbs$")
+    private val song4 = Regex("^play\\s+(.+?)\\s+(?:song\\s+)?(?:on|in)\\s+spotify$")
+    private val song5 = Regex("^play\\s+(.+?)\\s+$songWords$")
+    private val song6 = Regex("^(.+?)\\s+$songWords$")
     private val playVideo = Regex("^(?:(?:ye |yeh |is |this )?video (?:play|chalao|chala do|play karo|play kar do|chalu karo)|play (?:the |this )?video|(?:ये |यह |इस )?वीडियो (?:प्ले करो|चलाओ|चला दो|चालू करो))$")
     private val scroll = Regex("^(?:(?:(\\d+) (?:baar|times|बार) )?(?:(neeche|niche|down|upar|oopar|up|नीचे|ऊपर) )?(?:scroll|स्क्रॉल|स्क्रोल)(?: (down|up|neeche|niche|upar|नीचे|ऊपर))?(?: (?:karo|kar do|करो|कर दो))?)$")
     private val upWords = setOf("up", "upar", "oopar", "ऊपर")
@@ -158,6 +167,11 @@ class FastPath(private val tools: Tools) {
             val result = tools.execute("play_screen_video", JSONObject())
             onAction("play_screen_video: ${if (result.ok) "done" else "failed"}")
             return if (result.ok) com.myassistant.data.Lang.pick("वीडियो चला दिया।", "Playing the video.") else result.message
+        }
+        songQuery(text)?.let { query ->
+            val result = tools.execute("play_song", JSONObject().put("song", query).put("app", "spotify"))
+            onAction("play_song: ${if (result.ok) "done" else "failed"}")
+            return if (result.ok) com.myassistant.data.Lang.pick("$query चला दिया।", "Playing $query.") else result.message
         }
         scroll.matchEntire(text)?.let { match ->
             val (count, before, after) = match.destructured
@@ -369,6 +383,16 @@ class FastPath(private val tools: Tools) {
 
     /** One short name only: a longer sentence is a different kind of command, which the AI should handle. */
     private fun simpleName(text: String) = text.length <= 40 && text.split(" ").size <= 4 && !joiner.containsMatchIn(text)
+
+    /** The song or artist asked for, or null when this is not a "play a song" sentence. */
+    private fun songQuery(text: String): String? {
+        if (text.contains("youtube") || text.contains("video")) return null
+        val name = (song3.matchEntire(text) ?: song1.matchEntire(text) ?: song2.matchEntire(text)
+            ?: song4.matchEntire(text) ?: song5.matchEntire(text) ?: song6.matchEntire(text))?.groupValues?.get(1)?.trim() ?: return null
+        val generic = setOf("a", "the", "koi", "ek", "ye", "yeh", "wo", "woh", "new", "old", "any", "sad", "next", "previous", "pehla", "agla", "pichla", "ye wala", "yeh wala", "is", "us", "mera", "tera", "kaunsa", "kon sa", "konsa", "pause", "resume", "stop", "play", "band", "volume", "gaana", "song", "music")
+        if (name in generic || name.split(" ").first() in generic) return null
+        return name.takeIf { it.isNotEmpty() && it.split(" ").size <= 8 }
+    }
 
     private fun report(result: com.myassistant.actions.ActionResult, name: String, onAction: (String) -> Unit, ok: String): String? {
         onAction("$name: ${if (result.ok) "done" else "failed"}")

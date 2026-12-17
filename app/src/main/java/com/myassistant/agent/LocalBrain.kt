@@ -53,29 +53,29 @@ class LocalBrain(private val context: Context) {
             coinAsk.matches(t) -> if (Random.nextBoolean()) "Heads." else "Tails."
             diceAsk.matches(t) -> "You rolled a ${Random.nextInt(1, 7)}."
             hello.matches(t) -> pick(
-                "Hello bhai! \ud83d\ude0e\ud83d\udd25\nKaise ho? Aaj kya banana hai?",
+                "Hello bhai! \ud83d\ude0e\nKaise ho? Aaj kya banana hai?",
                 "Arre wah, aap aa gaye! \ud83e\udd29\nBataiye, aaj kya karte hain?",
-                "Heyyy! \ud83d\ude04\u2728 Aapko dekhkar dil khush ho gaya.\nBolo, kya help chahiye?",
-                "Namaste dost! \ud83d\ude4f\ud83d\ude0a\nAaj ka din kaisa chal raha hai? Batao, kya karna hai?"
+                "Heyyy! \ud83d\ude04 Aapko dekhkar dil khush ho gaya.\nBolo, kya help chahiye?",
+                "Namaste dost! \ud83d\ude4f\nAaj ka din kaisa chal raha hai? Batao, kya karna hai?"
             )
             thanks.matches(t) -> if (hinglishAsk(t)) pick(
-                "Arre koi baat nahi yaar! \ud83d\ude0a\ud83d\udc9b Aapke liye toh hamesha hoon.",
+                "Arre koi baat nahi yaar! \ud83d\ude0a Aapke liye toh hamesha hoon.",
                 "Mujhe bhi bahut accha laga! \ud83e\udd17 Aur kuch chahiye toh bolna."
             ) else pick(
-                "You are most welcome! \ud83d\ude0a\ud83d\udc9b Always happy to help.",
-                "Aww, anytime! \ud83e\udd17 Tell me if you need anything else."
+                "You are most welcome! \ud83d\ude0a Always happy to help.",
+                "Aww, anytime! Tell me if you need anything else."
             )
-            whoAsk.matches(t) -> if (hinglishAsk(t)) "Main $assistantName hoon, aapka apna dost aur assistant, seedha aapke phone mein! \ud83e\udd16\ud83d\udc9c\nBolo, kya karna hai?"
-                else "I am $assistantName, your friend and assistant living right inside your phone! \ud83e\udd16\ud83d\udc9c\nWhat shall we do today?"
+            whoAsk.matches(t) -> if (hinglishAsk(t)) "Main $assistantName hoon, aapka apna dost aur assistant, seedha aapke phone mein! \ud83e\udd16\nBolo, kya karna hai?"
+                else "I am $assistantName, your friend and assistant living right inside your phone! \ud83e\udd16\nWhat shall we do today?"
             howAsk.matches(t) -> if (hinglishAsk(t)) pick(
-                "Main ekdum mast hoon, aapse baat karke aur bhi accha lag raha hai! \ud83d\ude04\ud83d\udc9b\nAap batao, aap kaise ho?",
-                "Bilkul badhiya! \ud83d\ude0e\u2728 Aapka din kaisa ja raha hai?"
+                "Main ekdum mast hoon, aapse baat karke aur bhi accha lag raha hai! \ud83d\ude04\nAap batao, aap kaise ho?",
+                "Bilkul badhiya! \ud83d\ude0e Aapka din kaisa ja raha hai?"
             ) else pick(
-                "I am doing great, and even better now that you are here! \ud83d\ude04\ud83d\udc9b\nHow are you feeling today?",
-                "Feeling wonderful! \ud83d\ude0e\u2728 How is your day going?"
+                "I am doing great, and even better now that you are here! \ud83d\ude04\nHow are you feeling today?",
+                "Feeling wonderful! \ud83d\ude0e How is your day going?"
             )
             bye.matches(t) -> pick(
-                "Chalo phir milte hain, apna khayal rakhna! \ud83d\udc4b\ud83d\udc9b",
+                "Chalo phir milte hain, apna khayal rakhna! \ud83d\udc4b",
                 "Bye bye dost! \ud83d\ude0a Jab bhi mann kare, bas awaaz de dena."
             )
             else -> null
