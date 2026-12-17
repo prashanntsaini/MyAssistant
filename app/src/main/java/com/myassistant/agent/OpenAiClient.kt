@@ -26,7 +26,24 @@ class OpenAiClient {
     /** Asked for on every request. Non-null means server mode: the server adds the real key and swaps keys when one is used up. */
     @Volatile var routeProvider: () -> ClaudeRoute? = { null }
 
-    suspend fun send(baseUrl: String, apiKey: String, body: JSONObject): JSONObject = suspendCancellableCoroutine { cont ->
+    /**
+     * Wakes the owner's server and opens the secure connection before the first question, so the answer does not wait
+     * for a cold start. Server mode only; the answer is ignored and any failure is harmless.
+     */
+    fun warmUp() {
+        val route = routeProvider() ?: return
+        if (!route.baseUrl.startsWith("https://")) return
+        runCatching {
+            val request = Request.Builder().url(route.baseUrl.trimEnd('/') + "/health").get().build()
+            http.newBuilder().callTimeout(60, TimeUnit.SECONDS).build().newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {}
+                override fun onResponse(call: Call, response: Response) { response.close() }
+            })
+        }
+    }
+
+    /** [timeoutSec] is how long this one request may take in total (0 = the long default), so a slow model is dropped and the next one tried. */
+    suspend fun send(baseUrl: String, apiKey: String, body: JSONObject, timeoutSec: Long = 0): JSONObject = suspendCancellableCoroutine { cont ->
         val route = routeProvider()
         val builder = Request.Builder()
             .post(body.toString().toRequestBody("application/json".toMediaType()))
@@ -43,7 +60,7 @@ class OpenAiClient {
             builder.header("Authorization", "Bearer $apiKey")
         }
         val request = builder.build()
-        val call = http.newCall(request)
+        val call = (if (timeoutSec > 0) http.newBuilder().callTimeout(timeoutSec, TimeUnit.SECONDS).build() else http).newCall(request)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {

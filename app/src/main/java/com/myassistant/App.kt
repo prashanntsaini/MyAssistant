@@ -90,6 +90,7 @@ class App : Application() {
         appScope.launch {
             settings.settings.collect {
                 latestSettings = it
+                com.myassistant.data.Perf.apply(this@App, it.perfMode)
                 visual.applyLook(it)
             }
         }

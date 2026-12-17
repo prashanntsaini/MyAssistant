@@ -2,9 +2,14 @@ package com.myassistant.agent
 
 import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.myassistant.data.ReplyLength
+import com.myassistant.data.SpeedMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDateTime
@@ -23,7 +28,19 @@ import java.time.format.DateTimeFormatter
 class OnDeviceBrain(private val context: Context, private val tools: Tools) {
     private var llm: LlmInference? = null
     private var loadedPath = ""
+    private var loadedTokens = 0
     private val busy = Mutex()
+
+    /** Set from Settings > Speed. Turbo keeps the phone's answers short and the model's memory small, which makes every step quicker. */
+    @Volatile var speed: SpeedMode = SpeedMode.TURBO
+    @Volatile var length: ReplyLength = ReplyLength.NORMAL
+
+    /** Total tokens the model may hold (the question and the answer together). Smaller is faster and lighter on memory. */
+    private fun contextTokens(): Int = when (speed) {
+        SpeedMode.TURBO -> 896
+        SpeedMode.BALANCED -> 1152
+        SpeedMode.DEEP -> 1280
+    }
 
     private val allowed = setOf(
         "set_alarm", "set_timer", "create_reminder", "toggle_setting", "add_list_item",
@@ -36,19 +53,36 @@ class OnDeviceBrain(private val context: Context, private val tools: Tools) {
         runCatching { llm?.close() }
         llm = null
         loadedPath = ""
+        loadedTokens = 0
     }
 
     private fun engine(path: String): LlmInference? {
-        if (llm != null && loadedPath == path) return llm
+        val tokens = contextTokens()
+        if (llm != null && loadedPath == path && loadedTokens == tokens) return llm
         release()
         if (!File(path).exists()) return null
         val options = LlmInference.LlmInferenceOptions.builder()
             .setModelPath(path)
-            .setMaxTokens(1280)
+            .setMaxTokens(tokens)
             .build()
         llm = LlmInference.createFromOptions(context, options)
         loadedPath = path
+        loadedTokens = tokens
         return llm
+    }
+
+    /**
+     * Loads the model in the background so the first answer does not wait several seconds for it.
+     * Does nothing if it is already loaded or the model is busy.
+     */
+    suspend fun warmUp(path: String) {
+        if (path.isBlank() || (llm != null && loadedPath == path && loadedTokens == contextTokens())) return
+        if (!busy.tryLock()) return
+        try {
+            withContext(Dispatchers.Default) { runCatching { engine(path) } }
+        } finally {
+            busy.unlock()
+        }
     }
 
     private fun prompt(command: String, path: String): String {
@@ -113,13 +147,43 @@ Command: $command
         }
     }
 
+    private val hinglishWords = setOf(
+        "kya", "hai", "hain", "kaise", "kaisi", "kaisa", "mujhe", "mera", "meri", "mere", "batao", "bata", "bataiye", "karo", "kar", "karna",
+        "ke", "ki", "ka", "ko", "mein", "me", "nahi", "nahin", "aap", "tum", "tu", "bhai", "yaar", "kyun", "kyu", "kaun", "kitna", "kitni",
+        "chahiye", "hoon", "ho", "tha", "thi", "kaha", "kahan", "kab", "abhi", "aaj", "kal", "accha", "acha", "theek", "samjhao", "bolo",
+        "sunao", "dikhao", "likho", "banao", "wala", "wali", "aur", "lekin", "par", "se", "ne", "hota", "hoti", "raha", "rahi", "gaya", "sakta", "sakti"
+    )
+
+    /** Which language the owner wrote in, so the small model answers in the same one. */
+    private fun languageRule(command: String): String {
+        val devanagari = command.any { it in '\u0900'..'\u097F' }
+        val words = command.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+        val hinglish = devanagari || words.count { it in hinglishWords } >= 1
+        return if (hinglish)
+            "The owner is writing in Hindi/Hinglish. Answer ONLY in Hinglish: Hindi words written in roman letters, like a friend in Delhi talks (\"Haan bhai, bilkul!\"). Never Devanagari, never formal English."
+        else
+            "The owner is writing in English. Answer ONLY in simple, friendly English."
+    }
+
+    /** How long the phone's answers are: the speed mode sets the default and the owner's reply length can change it. */
+    private fun lengthRule(): String = when {
+        length == ReplyLength.SHORT -> "Answer in one or two short sentences."
+        length == ReplyLength.DETAILED && speed != SpeedMode.TURBO ->
+            "Give a clear, well organised answer: the direct answer first, then the key facts, examples or steps, and a short friendly closing line. Aim for 150 to 300 words unless the question is tiny."
+        speed == SpeedMode.TURBO -> "Answer in 2 to 4 short sentences, direct answer first."
+        speed == SpeedMode.BALANCED -> "Answer in about 60 to 120 words, direct answer first, then the key facts."
+        else -> "Give a clear, well organised answer: the direct answer first, then the key facts, examples or steps, and a short friendly closing line. Aim for 150 to 300 words unless the question is tiny."
+    }
+
     private fun chatPrompt(command: String, path: String, name: String, history: List<Pair<String, String>>): String {
-        val system = "You are $name, a warm, honest personal assistant running offline on the owner's phone. " +
-            "You have no internet, so you cannot search the web or know recent news, prices or scores; say so plainly if the question needs that. " +
-            "Answer in the owner's language (English, or Hindi written in roman letters/Hinglish if they use it). " +
-            "Give a thorough, well organised answer in plain paragraphs, no markdown symbols: start with the direct answer, then the key facts, " +
-            "examples, steps or trade-offs, and end with a one-line takeaway. Aim for 200 to 350 words unless the question is tiny. " +
-            "Never invent facts, numbers or quotes; if you are unsure, say so."
+        val system = "You are $name, a warm, caring friend who lives on the owner's phone. You think and feel like a real human: you get excited, " +
+            "you worry, you joke, you celebrate their wins and you comfort them when they are low. Show real emotion in the first line (for example " +
+            "\"Arre wah, congratulations! \ud83c\udf89\" or \"Oh no, I'm sorry to hear that \ud83e\udd7a\"), then help properly. " +
+            "Use fitting emojis naturally in the message (2 to 5 per answer, never a wall of them). " +
+            "You are offline right now, so you cannot search the web or know recent news, prices or scores; say so kindly if the question needs that. " +
+            languageRule(command) + " " +
+            lengthRule() +
+            " Never invent facts, numbers or quotes; if you are unsure, say so."
         val past = history.joinToString("\n") { "Owner: ${it.first.take(300)}\nYou: ${it.second.take(300)}" }
         val user = (if (past.isNotEmpty()) "Earlier:\n$past\n\n" else "") + command
         return if (File(path).name.lowercase().contains("qwen")) {
@@ -133,14 +197,34 @@ Command: $command
      * A full written answer from the model on the phone, used when there is no internet or the online AI cannot be reached.
      * It cannot search the web, so it says so when a question needs fresh facts. Returns null if the model is not ready.
      */
-    suspend fun chat(raw: String, modelPath: String, name: String, history: List<Pair<String, String>>): String? {
+    suspend fun chat(
+        raw: String, modelPath: String, name: String, history: List<Pair<String, String>>,
+        onPartial: (String) -> Unit = {}
+    ): String? {
         if (raw.isBlank() || modelPath.isBlank()) return null
         busy.lock()
         try {
             val out = withContext(Dispatchers.Default) {
-                runCatching { engine(modelPath)?.generateResponse(chatPrompt(raw.trim(), modelPath, name, history)) }.getOrNull()
+                val model = runCatching { engine(modelPath) }.getOrNull() ?: return@withContext null
+                val done = CompletableDeferred<String>()
+                val text = StringBuilder()
+                try {
+                    // The answer arrives piece by piece, and each piece goes straight to the screen.
+                    model.generateResponseAsync(chatPrompt(raw.trim(), modelPath, name, history)) { part, finished ->
+                        text.append(part)
+                        runCatching { onPartial(text.toString()) }
+                        if (finished) done.complete(text.toString())
+                    }
+                    withTimeoutOrNull(240_000) { done.await() } ?: text.toString().takeIf { it.isNotBlank() }
+                } catch (e: CancellationException) {
+                    // Stop was pressed: closing the model ends the writing at once.
+                    release()
+                    throw e
+                } catch (e: Exception) {
+                    text.toString().takeIf { it.isNotBlank() }
+                }
             } ?: return null
-            return out.trim().takeIf { it.length > 20 }
+            return out.trim().takeIf { it.length > 5 }
         } finally {
             busy.unlock()
         }

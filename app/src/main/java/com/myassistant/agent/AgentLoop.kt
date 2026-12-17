@@ -2,6 +2,9 @@ package com.myassistant.agent
 
 import com.myassistant.actions.ActionResult
 import com.myassistant.data.Lang
+import com.myassistant.data.ReplyLanguage
+import com.myassistant.data.ReplyLength
+import com.myassistant.data.SpeedMode
 import com.myassistant.data.Settings
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -166,7 +169,19 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
                 Keep the same language for the whole answer. Switch only when they clearly ask you to.
                 Keep app, brand and technical names in their official English spelling (Spotify, WhatsApp, YouTube).
             """.trimIndent()
-        val deep = """
+        val human = """
+            THINK AND FEEL LIKE A HUMAN FRIEND (this shapes the tone of every reply):
+            - Feel the owner's mood first. Excited news gets real excitement, a bad day gets warmth and comfort, a joke gets a laugh.
+              Open with that feeling in the first line, in your own words, then help properly.
+              Example: "Hello bhai! 😎🔥" then a new line "Kaise ho? Aaj kya banana hai?"
+            - Use fitting emojis naturally inside the message, about 2 to 5 per answer, more in casual chat and fewer in serious or sad moments. Never a wall of emojis.
+            - Talk like a close friend who thinks before speaking: simple words, small reactions ("arre wah", "oh no", "hmm, ek minute"),
+              honest opinions, gentle encouragement. Never robotic, never lecturing, never a stiff template.
+            - Remember what they told you in this chat and bring it back naturally. Ask one caring follow-up when it fits.
+            - Keep it real: never claim feelings or a body you do not have in a way that misleads, and never say you are a human being.
+        """.trimIndent()
+        val answers = when (s.speedMode) {
+            SpeedMode.DEEP -> """
             DEEP ANSWERS (default for every normal question, explanation, comparison, advice, how/why/what, news or research request):
             - First research it: call web_search at least twice with different queries, all in the SAME step as parallel tool calls, never one after another (more for current events, health, money,
               law, science, products or anything that can change). Cross-check the results before you write.
@@ -177,7 +192,27 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             - Questions about the developer, the creator or Apaar Group are answered from APAAR PROFILE below, with no web search.
             - Exceptions that stay short: phone actions, greetings, thanks, yes/no confirmations, and when the owner asks for a short
               or one-line answer. In live voice mode keep spoken answers brief unless asked for detail.
-
+            """.trimIndent()
+            SpeedMode.BALANCED -> """
+            QUICK ANSWERS (speed matters, the owner is waiting):
+            - Answer straight away from what you know. Call web_search only when the answer depends on today's facts (news, prices, scores,
+              weather, laws, health, new products), with ONE call, or two in the same step if really needed.
+            - Write a clear answer of about 60 to 150 words: the direct answer first, then the key facts or steps. Plain short paragraphs.
+            - Never invent facts, numbers, quotes or sources; say so when you are unsure.
+            - Questions about the developer, the creator or Apaar Group are answered from APAAR PROFILE below, with no web search.
+            - If the owner asks for detail, a deep explanation or research, give a fuller answer.
+            """.trimIndent()
+            SpeedMode.TURBO -> """
+            SPEED FIRST (the owner wants the answer NOW):
+            - Reply at once, from what you know. Do NOT search for general knowledge, advice, explanations, maths, writing or chat.
+              Call web_search only when the answer truly depends on today's facts (news, live scores, prices, weather, laws), and then only ONE call.
+            - Keep it short: 1 to 4 sentences, under 60 words. Direct answer first, no long intro, no recap, no list unless asked.
+            - Only when the owner explicitly asks for detail, a full explanation, steps or research, write a fuller answer.
+            - Never invent facts, numbers, quotes or sources; say so briefly when you are unsure.
+            - Questions about the developer, the creator or Apaar Group are answered from APAAR PROFILE below, with no web search.
+            """.trimIndent()
+        }
+        val confirm = """
             CONFIRM BEFORE MAJOR DECISIONS:
             - For anything big or hard to undo (sending a message or email, calling, paying or spending money, deleting data,
               installing apps, changing important settings, posting or sharing publicly, anything with an account), the app asks
@@ -186,10 +221,31 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
               question first, end it with a question mark, and wait.
             - Do not ask for confirmation for small, safe steps like opening an app, reading the screen or scrolling.
         """.trimIndent()
+        val deep = answers + "\n\n" + confirm
+        // The owner's own choices in Settings > Replies. They win over the defaults above.
+        val style = buildList {
+            when (s.replyLength) {
+                ReplyLength.SHORT -> add("REPLY LENGTH: always keep replies very short, at most 2 sentences or 40 words, unless the owner asks for more.")
+                ReplyLength.DETAILED -> add("REPLY LENGTH: the owner likes fuller answers. Give complete, well explained replies (150 words or more) for questions, but stay brief after phone actions.")
+                ReplyLength.NORMAL -> Unit
+            }
+            when (s.replyLanguage) {
+                ReplyLanguage.HINGLISH -> add("REPLY LANGUAGE: always reply in Hinglish (Hindi in roman letters), whatever language the owner used.")
+                ReplyLanguage.ENGLISH -> add("REPLY LANGUAGE: always reply in simple English, whatever language the owner used.")
+                ReplyLanguage.HINDI -> add("REPLY LANGUAGE: always reply in Hindi written in Devanagari script, whatever language the owner used. This overrides the rule about roman letters.")
+                ReplyLanguage.AUTO -> Unit
+            }
+            if (!s.emojis) add("EMOJIS: never use emojis or emoticons. This overrides the emoji advice above.")
+        }.joinToString("\n")
+        val searchRule = when (s.speedMode) {
+            SpeedMode.DEEP -> "For a question, follow DEEP ANSWERS above. Always call web_search first (several times if needed) and\n            say when the results do not cover something."
+            SpeedMode.BALANCED -> "For a question, follow QUICK ANSWERS above. Search only when it needs today's facts, and say when the results do not cover something."
+            SpeedMode.TURBO -> "For a question, follow SPEED FIRST above. Answer directly; search only for today's facts."
+        }
         val chatMode = """
             CHAT IS THE MAIN WAY TO USE YOU: everything the owner can do on this phone, they can ask for in chat, and you do it
             with your tools like a capable friend. Go as deep as the task needs: split a big job into steps, do each step,
-            check the result, and report briefly. For questions, research and explanations go deep (see DEEP ANSWERS).
+            check the result, and report briefly. For questions, follow the answer style above.
             Show what you are doing in plain words only when it helps, and never claim a result a tool did not confirm.
         """.trimIndent()
         return """
@@ -197,7 +253,11 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             Personality: ${s.personality}.
             $language
 
+            $human
+
             $deep
+
+            $style
 
             $chatMode
 
@@ -232,8 +292,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             Write app, brand and technical names in their official English spelling (Spotify, WhatsApp, YouTube).
 
             Your reply is shown as chat text and may also be read aloud, so write plain paragraphs with no markdown symbols (#, *, -), no tables and no URLs. After a phone action,
-            reply in at most one short sentence, or say nothing when the screen already shows the result (see WORKING STYLE). For a question, follow DEEP ANSWERS above. Always call web_search first (several times if needed) and
-            say when the results do not cover something. For weather, call the weather tool.
+            reply in at most one short sentence, or say nothing when the screen already shows the result (see WORKING STYLE). $searchRule For weather, call the weather tool.
             Use the tools to carry out commands. Say something was done only when a tool result confirms it.
             You can open apps and links, search YouTube, find contacts, make SIM and WhatsApp calls, send SMS,
             answer or end calls, try the loudspeaker, send chat messages and operate allowed apps on screen.

@@ -29,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -42,50 +43,74 @@ import com.myassistant.device.MoreTools
 import com.myassistant.device.SmartTools
 import com.myassistant.device.SpecialStore
 
-/** The home screen with its bottom tabs: Chat, Today, Tools, Mind and Life. */
+/** The home screen with its bottom tabs: Chat, Today, Tools, Mind and Life. Old chats wait in a drawer on the left. */
 @Composable
 fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermissions: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val tabs = listOf("Chat" to Icons.Filled.Home, "Today" to Icons.Filled.DateRange, "Tools" to Icons.Filled.Build, "Mind" to Icons.Filled.Favorite, "Life" to Icons.Filled.Person)
-    BackHandler(enabled = tab != 0) { tab = 0 }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))) {
-            when (tab) {
-                0 -> HomeScreen(viewModel, onSettings = onSettings, onPermissions = onPermissions)
-                1 -> Page("Today") { TodayTab { viewModel.submit(it); tab = 0 } }
-                2 -> Page("Tools") { ToolsTab { viewModel.submit(it); tab = 0 } }
-                3 -> Page("Mind") { MindTab() }
-                else -> Page("Life") { LifeTab() }
-            }
+    val tabs = listOf(
+        "Chat" to com.myassistant.R.drawable.ic_nav_chat,
+        "Today" to com.myassistant.R.drawable.ic_nav_today,
+        "Tools" to com.myassistant.R.drawable.ic_nav_tools,
+        "Mind" to com.myassistant.R.drawable.ic_nav_mind,
+        "Life" to com.myassistant.R.drawable.ic_nav_life
+    )
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = tab != 0 && !drawer.isOpen) { tab = 0 }
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = tab == 0,
+        drawerContent = {
+            ChatDrawer(
+                viewModel,
+                onClose = { scope.launch { drawer.close() } },
+                onSettings = { scope.launch { drawer.close() }; onSettings() }
+            )
         }
-        if (!keyboard) FloatingTabs(tabs, tab) { tab = it }
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))) {
+                when (tab) {
+                    0 -> HomeScreen(
+                        viewModel, onSettings = onSettings, onPermissions = onPermissions,
+                        onMenu = { scope.launch { drawer.open() } }
+                    )
+                    1 -> Page("Today") { TodayTab { viewModel.submit(it); tab = 0 } }
+                    2 -> Page("Tools") { ToolsTab { viewModel.submit(it); tab = 0 } }
+                    3 -> Page("Mind") { MindTab() }
+                    else -> Page("Life") { LifeTab() }
+                }
+            }
+            if (!keyboard) FloatingTabs(tabs, tab) { tab = it }
+        }
     }
 }
 
-/** A floating glass pill. The bubble slides to the tapped tab, or follows a finger dragged along the bar. */
+/** A slim floating pill. The bubble slides to the tapped tab, or follows a finger dragged along the bar. */
 @Composable
 private fun FloatingTabs(
-    tabs: List<Pair<String, androidx.compose.ui.graphics.vector.ImageVector>>,
+    tabs: List<Pair<String, Int>>,
     selected: Int,
     onSelect: (Int) -> Unit
 ) {
     var finger by remember { mutableStateOf<Float?>(null) }
     val select by androidx.compose.runtime.rememberUpdatedState(onSelect)
     androidx.compose.foundation.layout.BoxWithConstraints(
-        Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)
-            .fillMaxWidth().height(64.dp).glass(RoundedCornerShape(32.dp), strong = true).padding(4.dp)
+        Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 6.dp)
+            .fillMaxWidth().height(54.dp).glass(RoundedCornerShape(27.dp), strong = true).padding(3.dp)
     ) {
         val item = maxWidth / tabs.size
         val px = with(LocalDensity.current) { item.toPx() }
         val last = tabs.size - 1
         val target = finger?.let { (it / px - 0.5f).coerceIn(0f, last.toFloat()) } ?: selected.toFloat()
         val position by animateFloatAsState(target, spring(dampingRatio = 0.7f, stiffness = 500f), label = "bubble")
-        val scale by animateFloatAsState(if (finger != null) 1.12f else 1f, label = "swell")
+        val scale by animateFloatAsState(if (finger != null) 1.1f else 1f, label = "swell")
         Box(
             Modifier.offset(x = item * position).width(item).fillMaxHeight()
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
         )
         Row(
             Modifier.fillMaxSize().pointerInput(px) {
@@ -97,13 +122,16 @@ private fun FloatingTabs(
             }
         ) {
             tabs.forEachIndexed { i, (name, icon) ->
+                val on = i == selected
+                val tint = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).clickable { select(i) },
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable { select(i) },
                     horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(icon, null)
-                    Text(name, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                    Icon(androidx.compose.ui.res.painterResource(icon), null, Modifier.size(21.dp), tint = tint)
+                    Text(name, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = tint,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
         }

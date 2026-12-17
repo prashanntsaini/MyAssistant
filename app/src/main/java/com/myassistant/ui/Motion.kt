@@ -22,16 +22,16 @@ import kotlinx.coroutines.delay
 
 /** Rises and fades in once, with a soft spring. */
 fun Modifier.popIn(enabled: Boolean, delayMillis: Int = 0, fromX: Float = 0f): Modifier = composed {
-    val progress = remember { Animatable(if (enabled) 0f else 1f) }
+    val progress = remember { Animatable(if (enabled && DevPrefs.animations.value && !com.myassistant.data.Perf.lite) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (progress.value < 1f) {
             delay(delayMillis.toLong())
-            progress.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow))
+            progress.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = DevPrefs.appearStiffness()))
         }
     }
     graphicsLayer {
         alpha = progress.value.coerceIn(0f, 1f)
-        translationY = (1f - progress.value) * 28.dp.toPx()
+        translationY = (1f - progress.value) * DevPrefs.appearDistance.value.dp.toPx()
         translationX = (1f - progress.value) * fromX.dp.toPx()
     }
 }
@@ -40,7 +40,7 @@ fun Modifier.popIn(enabled: Boolean, delayMillis: Int = 0, fromX: Float = 0f): M
 fun Modifier.pressBounce(source: InteractionSource, enabled: Boolean): Modifier = composed {
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        if (enabled && pressed) 0.93f else 1f,
+        if (enabled && DevPrefs.pressBounce.value && pressed) DevPrefs.bounceScale.value else 1f,
         spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "press"
     )
@@ -49,7 +49,7 @@ fun Modifier.pressBounce(source: InteractionSource, enabled: Boolean): Modifier 
 
 /** A slow, small pulse that invites a tap. */
 fun Modifier.breathe(enabled: Boolean): Modifier = composed {
-    if (!enabled) return@composed Modifier
+    if (!enabled || !DevPrefs.breathing.value) return@composed Modifier
     val transition = rememberInfiniteTransition(label = "breathe")
     val scale by transition.animateFloat(
         initialValue = 1f,

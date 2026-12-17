@@ -78,10 +78,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -149,7 +156,8 @@ private enum class InputMode { MIC, SEND, STOP }
 fun HomeScreen(
     viewModel: AssistantViewModel,
     onSettings: () -> Unit,
-    onPermissions: () -> Unit
+    onPermissions: () -> Unit,
+    onMenu: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -205,7 +213,10 @@ fun HomeScreen(
     // The list is replaced (never changed in place) on every change, so "not the same list" means "not sent yet".
     val unsent = attachments.takeIf { it.isNotEmpty() && it !== sentFiles }
 
+    val sendView = androidx.compose.ui.platform.LocalView.current
+    var kbOpen by remember { mutableStateOf(false) }
     fun send() {
+        if (DevPrefs.sendHaptic.value) sendView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
         val text = typed.trim().ifEmpty {
             when {
                 unsent == null -> ""
@@ -224,7 +235,11 @@ fun HomeScreen(
 
     // Items: one per chat turn, then the live turn, then a spacer. Always scroll to the spacer.
     LaunchedEffect(chat.size, state.status, state.partial.isNotEmpty()) {
-        listState.animateScrollToItem(chat.size + 1)
+        if (DevPrefs.autoScroll.value) listState.animateScrollToItem(chat.size + 1)
+    }
+    // While the phone model is writing, the page follows the newest words.
+    LaunchedEffect(state.streaming.length / 40) {
+        if (state.streaming.isNotEmpty() && DevPrefs.autoScroll.value) listState.scrollToItem(chat.size + 1)
     }
 
     Column(
@@ -243,19 +258,20 @@ fun HomeScreen(
             modelEnabled = !busy,
             onPick = { p -> viewModel.update { it.select(p).copy(offlineOnly = false) } },
             canClear = chat.isNotEmpty() && !busy,
-            onClear = viewModel::clearLog,
-            onSettings = onSettings
+            onClear = viewModel::newChat,
+            onSettings = onSettings,
+            onMenu = onMenu
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                verticalArrangement = Arrangement.spacedBy(DevPrefs.chatGap.value.dp)
             ) {
                 itemsIndexed(chat) { index, entry ->
                     ChatTurn(
-                        entry, animate = index == chat.lastIndex, motion = settings.visualAnimations,
+                        entry, animate = index == chat.lastIndex, motion = settings.visualAnimations && !com.myassistant.data.Perf.lite,
                         onEdit = { typed = entry.command },
                         onRetry = if (busy) null else ({ viewModel.submit(entry.command) }),
                         onRead = { viewModel.toggleRead(entry.at, entry.reply) },
@@ -267,7 +283,7 @@ fun HomeScreen(
             }
             // After the list, so it sits on top and its rows get the taps.
             if (chat.isEmpty() && !busy) {
-                EmptyState(settings.assistantName, settings.visualAnimations, onPick = { viewModel.submit(it) })
+                EmptyState(settings.assistantName, settings.visualAnimations && !com.myassistant.data.Perf.lite, onPick = { viewModel.submit(it) })
             }
         }
         if (!settings.enabled) {
@@ -302,8 +318,27 @@ fun HomeScreen(
             onSend = ::send,
             onMic = ::listen,
             onStop = viewModel::stop,
-            motion = settings.visualAnimations
+            motion = settings.visualAnimations && !com.myassistant.data.Perf.lite,
+            readOnlyInput = DevPrefs.customKeyboard.value,
+            onFieldTap = { kbOpen = true }
         )
+        if (DevPrefs.customKeyboard.value) {
+            BackHandler(enabled = kbOpen) { kbOpen = false }
+            AnimatedVisibility(
+                visible = kbOpen,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
+                MevoraKeyboard(
+                    text = typed,
+                    onInsert = { typed += it },
+                    onBackspace = { typed = backspaceOf(typed) },
+                    onEnter = { if (DevPrefs.enterSends.value) send() else typed += "\n" },
+                    onClear = { typed = "" },
+                    onClose = { kbOpen = false }
+                )
+            }
+        }
     }
 }
 
@@ -342,7 +377,8 @@ private fun TopBar(
     onPick: (Provider) -> Unit,
     canClear: Boolean,
     onClear: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onMenu: () -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     val sheet = rememberModalBottomSheetState()
@@ -351,14 +387,16 @@ private fun TopBar(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AssistantOrb(22.dp, modifier = Modifier.padding(start = 8.dp))
+        IconButton(onClick = onMenu) {
+            Icon(painterResource(R.drawable.ic_menu), contentDescription = "Chats", modifier = Modifier.size(22.dp))
+        }
         TextButton(onClick = { open = true }, enabled = modelEnabled) {
             Text(if (offline) "Mevora Nano" else selected.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Change model", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onClear, enabled = canClear) {
-            Icon(Icons.Default.Add, contentDescription = "New chat")
+            Icon(painterResource(R.drawable.ic_plus), contentDescription = "New chat", modifier = Modifier.size(22.dp))
         }
         IconButton(onClick = onSettings) {
             Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -424,9 +462,9 @@ private fun EmptyState(name: String, motion: Boolean, onPick: (String) -> Unit) 
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        AssistantOrb(68.dp, modifier = Modifier.popIn(motion))
+        AssistantOrb((68f * DevPrefs.orbScale.value).dp, modifier = Modifier.popIn(motion))
         Spacer(Modifier.height(22.dp))
-        Text(
+        if (DevPrefs.showGreeting.value) Text(
             greeting,
             modifier = Modifier.popIn(motion, 70),
             style = MaterialTheme.typography.headlineLarge.copy(brush = Brush.linearGradient(AuroraColors)),
@@ -439,7 +477,7 @@ private fun EmptyState(name: String, motion: Boolean, onPick: (String) -> Unit) 
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(26.dp))
-        suggestions.forEachIndexed { i, item ->
+        suggestions.take(DevPrefs.suggestionCount.value).forEachIndexed { i, item ->
             val touch = remember { MutableInteractionSource() }
             Surface(
                 onClick = { onPick(item.command) },
@@ -466,8 +504,8 @@ private fun SmallIcon(
     painter: androidx.compose.ui.graphics.painter.Painter, label: String, enabled: Boolean = true,
     tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant, onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
-        Icon(painter, contentDescription = label, modifier = Modifier.size(18.dp), tint = tint)
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(30.dp)) {
+        Icon(painter, contentDescription = label, modifier = Modifier.size(14.dp), tint = tint)
     }
 }
 
@@ -493,9 +531,9 @@ private fun ChatTurn(
                 SmallIcon(rememberVectorPainter(Icons.Default.Edit), "Edit message", onClick = onEdit)
             }
         }
-        Box(Modifier.fillMaxWidth().popIn(fresh, 120)) {
+        Box(Modifier.fillMaxWidth().popIn(fresh && !entry.instant, 120)) {
             AssistantText(
-                entry.reply, entry.at, animate,
+                entry.reply, entry.at, animate && !entry.instant,
                 onRegenerate = if (safe && entry.command.isNotEmpty()) onRetry else null,
                 onRead = onRead, reading = reading
             )
@@ -593,18 +631,19 @@ private fun AttachChip(file: Attachment, enabled: Boolean, onRemove: () -> Unit)
 
 @Composable
 private fun UserBubble(text: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (DevPrefs.messagesLeft.value) Arrangement.Start else Arrangement.End) {
+        val bubbleR = DevPrefs.bubbleRadius.value.dp
         Box(
             Modifier
-                .widthIn(max = 300.dp)
-                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp))
-                .background(Brush.linearGradient(listOf(AuroraBlue, AuroraViolet)))
+                .widthIn(max = DevPrefs.bubbleWidth.value.dp)
+                .clip(RoundedCornerShape(topStart = bubbleR, topEnd = bubbleR, bottomEnd = if (DevPrefs.messagesLeft.value) bubbleR else 6.dp, bottomStart = if (DevPrefs.messagesLeft.value) 6.dp else bubbleR))
+                .background(Brush.linearGradient(DevPrefs.bubbleColors().toList()))
         ) {
             SelectionContainer {
                 Text(
                     text,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = DevPrefs.chatStyle(MaterialTheme.typography.bodyLarge),
                     color = Color.White
                 )
             }
@@ -618,25 +657,29 @@ private fun AssistantText(
     text: String, at: Long, animate: Boolean,
     onRegenerate: (() -> Unit)? = null, onRead: (() -> Unit)? = null, reading: Boolean = false
 ) {
-    val typeIt = remember(text) { animate && System.currentTimeMillis() - at < 3_000 }
+    val typingCtx = LocalContext.current
+    val typingOn = remember { typingCtx.getSharedPreferences("startup", android.content.Context.MODE_PRIVATE).getBoolean("dev_typing", true) }
+    val replyView = androidx.compose.ui.platform.LocalView.current
+    val typeIt = remember(text) { typingOn && animate && System.currentTimeMillis() - at < 3_000 }
     var shown by remember(text) { mutableIntStateOf(if (typeIt) 0 else text.length) }
     LaunchedEffect(text) {
         if (typeIt) {
             while (shown < text.length) {
-                shown = minOf(text.length, shown + 3)
-                delay(14)
+                shown = minOf(text.length, shown + DevPrefs.typeStep())
+                delay(DevPrefs.typeDelay())
             }
+            if (DevPrefs.replyHaptic.value) replyView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        AssistantOrb(26.dp, active = shown < text.length, modifier = Modifier.padding(top = 3.dp))
+        if (DevPrefs.replyOrb.value) AssistantOrb((26f * DevPrefs.replyOrbScale.value).dp, active = shown < text.length, modifier = Modifier.padding(top = 3.dp))
         Column(Modifier.weight(1f)) {
             SelectionContainer {
                 RichReply(text.take(shown))
             }
             if (shown >= text.length) {
                 SaveCodeButtons(text)
-                ReplyButtons(text, onRegenerate, onRead, reading)
+                if (DevPrefs.replyButtons.value) ReplyButtons(text, onRegenerate, onRead, reading)
             }
         }
     }
@@ -663,10 +706,14 @@ private fun SaveCodeButtons(reply: String) {
 /** Normal text as it is, and code inside its own box that scrolls sideways. */
 @Composable
 private fun RichReply(text: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(DevPrefs.paragraphGap.value.dp)) {
         text.split("```").forEachIndexed { i, part ->
             if (i % 2 == 0) {
-                if (part.isNotBlank()) Text(part.trim(), style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
+                if (part.isNotBlank()) Text(
+                    part.trim(),
+                    textAlign = if (DevPrefs.justifyReplies.value) androidx.compose.ui.text.style.TextAlign.Justify else androidx.compose.ui.text.style.TextAlign.Unspecified,
+                    style = DevPrefs.chatStyle(MaterialTheme.typography.bodyLarge).copy(lineHeight = (25f * DevPrefs.lineSpacing.value * DevPrefs.chatTextScale.value).sp)
+                )
             } else {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -685,7 +732,7 @@ private fun RichReply(text: String) {
                         Text(
                             part.substringAfter('\n').trimEnd(),
                             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = MaterialTheme.typography.bodySmall.let { it.copy(fontFamily = FontFamily.Monospace, fontSize = it.fontSize * DevPrefs.codeTextScale.value) },
                             softWrap = false
                         )
                     }
@@ -741,10 +788,12 @@ private fun ReplyButtons(reply: String, onRegenerate: (() -> Unit)?, onRead: (()
     }
 }
 
-/** What is happening right now: what you are saying, the question, and the status line. */
+/** What is happening right now: what you are saying, the thinking steps, and the answer as it is being written. */
 @Composable
 private fun LiveTurn(state: HomeState) {
     if (state.status == Status.IDLE) return
+    val context = LocalContext.current
+    val showSteps = remember { context.getSharedPreferences("startup", android.content.Context.MODE_PRIVATE).getBoolean("dev_steps", true) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SentFiles(state.files)
         if (state.partial.isNotEmpty()) UserBubble(state.partial)
@@ -752,14 +801,14 @@ private fun LiveTurn(state: HomeState) {
             Text(it, style = MaterialTheme.typography.bodyLarge)
         }
         if (state.status == Status.THINKING) {
-            // Plain and calm, like a normal chat: three dots and one short line.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TypingDots()
-                Text(
-                    state.activity.ifEmpty { state.status.label },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (state.streaming.isEmpty()) {
+                ThinkingSteps(state.activity, showSteps)
+            } else {
+                // The words appear as the model writes them.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (DevPrefs.replyOrb.value) AssistantOrb((26f * DevPrefs.replyOrbScale.value).dp, active = true, modifier = Modifier.padding(top = 3.dp))
+                    Column(Modifier.weight(1f)) { RichReply(state.streaming + DevPrefs.cursorMark()) }
+                }
             }
         } else {
             Row(
@@ -772,6 +821,41 @@ private fun LiveTurn(state: HomeState) {
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+/** What the assistant is doing, step by step: finished steps get a tick, the current one moves. */
+@Composable
+private fun ThinkingSteps(activity: String, show: Boolean) {
+    val steps = remember { mutableStateListOf<String>() }
+    LaunchedEffect(activity) {
+        val now = activity.trim()
+        if (now.isNotEmpty() && steps.lastOrNull() != now) steps.add(now)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AssistantOrb(22.dp, active = true)
+            Text("Thinking", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            TypingDots()
+        }
+        if (show) {
+            Column(Modifier.padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                steps.forEachIndexed { i, step ->
+                    val current = i == steps.lastIndex
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                            if (current) PulseDot()
+                            else Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(
+                            step,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }
@@ -924,31 +1008,39 @@ private fun ChatInput(
     onSend: () -> Unit,
     onMic: () -> Unit,
     onStop: () -> Unit,
-    motion: Boolean
+    motion: Boolean,
+    readOnlyInput: Boolean = false,
+    onFieldTap: () -> Unit = {}
 ) {
+    val fieldSource = remember { MutableInteractionSource() }
+    LaunchedEffect(fieldSource, readOnlyInput) {
+        if (readOnlyInput) fieldSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.FocusInteraction.Focus || it is androidx.compose.foundation.interaction.PressInteraction.Release) onFieldTap()
+        }
+    }
+    // Like Claude: one rounded box. The words go on top, and the buttons sit in a row underneath.
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         shape = RoundedCornerShape(28.dp),
-        color = glassSurface(strong = true),
-        border = glassBorder(),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 0.dp
     ) {
-        Row(Modifier.padding(start = 4.dp, end = 7.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            var menu by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { menu = true }, enabled = canAttach) {
-                    Icon(painterResource(R.drawable.ic_attach), contentDescription = "Attach photos or files", modifier = Modifier.size(22.dp))
-                }
-                AttachMenu(menu, { menu = false }, attachCount, onCamera, onPhotos, onFiles)
-            }
+        Column(Modifier.padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 6.dp)) {
             TextField(
                 value = typed,
                 onValueChange = onTyped,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Ask anything…") },
                 singleLine = false,
-                maxLines = 5,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                readOnly = readOnlyInput,
+                interactionSource = fieldSource,
+                maxLines = DevPrefs.inputMaxLines.value,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = if (DevPrefs.autoCapitalize.value) androidx.compose.ui.text.input.KeyboardCapitalization.Sentences else androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                    autoCorrectEnabled = DevPrefs.autoCorrect.value,
+                    imeAction = if (DevPrefs.enterSends.value) ImeAction.Send else ImeAction.Default
+                ),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -961,59 +1053,70 @@ private fun ChatInput(
                     errorIndicatorColor = Color.Transparent
                 )
             )
-            if (mode == InputMode.MIC && canLive) {
-                IconButton(onClick = onLive) {
-                    Icon(painterResource(R.drawable.ic_wave), contentDescription = "Start a live conversation", modifier = Modifier.size(22.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }, enabled = canAttach, modifier = Modifier.size(40.dp)) {
+                        Icon(painterResource(R.drawable.ic_plus), contentDescription = "Add photos or files", modifier = Modifier.size(24.dp))
+                    }
+                    AttachMenu(menu, { menu = false }, attachCount, onCamera, onPhotos, onFiles)
                 }
-            }
-            Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                if (listening) PulseRing()
-                AnimatedContent(
-                    targetState = mode,
-                    transitionSpec = {
-                        if (motion) (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.6f)) togetherWith
-                            (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.6f))
-                        else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                    },
-                    label = "action"
-                ) { m ->
-                    val touch = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .size(42.dp)
-                            .pressBounce(touch, motion)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(AuroraColors))
-                            .clickable(
-                                interactionSource = touch,
-                                indication = androidx.compose.material3.ripple(),
-                                onClick = when (m) {
-                                    InputMode.MIC -> onMic
-                                    InputMode.SEND -> onSend
-                                    InputMode.STOP -> onStop
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val on = Color.White
-                        when (m) {
-                            InputMode.MIC -> Icon(
-                                painterResource(R.drawable.ic_mic),
-                                contentDescription = "Speak",
-                                tint = on,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            InputMode.SEND -> Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = on,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            InputMode.STOP -> Box(
-                                Modifier
-                                    .size(14.dp)
-                                    .background(on, RoundedCornerShape(3.dp))
-                            )
+                Spacer(Modifier.weight(1f))
+                if (mode == InputMode.MIC && canLive) {
+                    IconButton(onClick = onLive, modifier = Modifier.size(40.dp)) {
+                        Icon(painterResource(R.drawable.ic_wave), contentDescription = "Start a live conversation", modifier = Modifier.size(22.dp))
+                    }
+                }
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    if (listening) PulseRing()
+                    AnimatedContent(
+                        targetState = mode,
+                        transitionSpec = {
+                            if (motion) (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.6f)) togetherWith
+                                (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.6f))
+                            else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        },
+                        label = "action"
+                    ) { m ->
+                        val touch = remember { MutableInteractionSource() }
+                        val fill = MaterialTheme.colorScheme.onSurface
+                        val on = MaterialTheme.colorScheme.surface
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .pressBounce(touch, motion)
+                                .clip(CircleShape)
+                                .background(fill)
+                                .clickable(
+                                    interactionSource = touch,
+                                    indication = androidx.compose.material3.ripple(),
+                                    onClick = when (m) {
+                                        InputMode.MIC -> onMic
+                                        InputMode.SEND -> onSend
+                                        InputMode.STOP -> onStop
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when (m) {
+                                InputMode.MIC -> Icon(
+                                    painterResource(R.drawable.ic_mic),
+                                    contentDescription = "Speak",
+                                    tint = on,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                InputMode.SEND -> Icon(
+                                    painterResource(R.drawable.ic_arrow_up),
+                                    contentDescription = "Send",
+                                    tint = on,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                InputMode.STOP -> Box(
+                                    Modifier
+                                        .size(13.dp)
+                                        .background(on, RoundedCornerShape(3.dp))
+                                )
+                            }
                         }
                     }
                 }

@@ -16,6 +16,7 @@ object GlassBlur {
     /** True when the phone can blur the screen behind a window right now. */
     fun supported(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 31) return false
+        if (com.myassistant.data.Perf.lite) return false
         return runCatching {
             context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
         }.getOrDefault(false)

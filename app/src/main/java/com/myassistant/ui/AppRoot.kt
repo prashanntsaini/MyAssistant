@@ -74,7 +74,7 @@ fun AppRoot(viewModel: AssistantViewModel = viewModel()) {
         AnimatedContent(
             targetState = screen,
             transitionSpec = {
-                fadeIn(tween(200)) togetherWith fadeOut(tween(120))
+                fadeIn(tween(DevPrefs.transitionMs())) togetherWith fadeOut(tween(DevPrefs.transitionMs() * 3 / 5))
             },
             label = "screen"
         ) { target ->

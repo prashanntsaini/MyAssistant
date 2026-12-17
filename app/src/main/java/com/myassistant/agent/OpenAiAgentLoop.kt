@@ -1,7 +1,9 @@
 package com.myassistant.agent
 
 import com.myassistant.data.Lang
+import com.myassistant.data.ReplyLength
 import com.myassistant.data.Settings
+import com.myassistant.data.SpeedMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -18,6 +20,12 @@ class OpenAiAgentLoop(
     /** Pictures that go with the current command. */
     var images: List<String> = emptyList()
 
+    fun warmUp() = client.warmUp()
+
+    /** Requests sent and time spent waiting for the AI in the last run. FailoverAgent uses them to learn which model is fastest. */
+    @Volatile var requests = 0
+    @Volatile var waitedMs = 0L
+
     suspend fun run(
         baseUrl: String,
         apiKey: String,
@@ -29,7 +37,9 @@ class OpenAiAgentLoop(
     ): String {
         val messages = JSONArray()
         messages.put(message("system", systemPrompt(settings) + "\nCall tools only through the tool-calling interface; never write tool calls or JSON in your reply."))
-        history.forModel().forEach { (user, assistant) ->
+        requests = 0
+        waitedMs = 0L
+        history.forModel(settings.speedMode.recentChats).forEach { (user, assistant) ->
             messages.put(message("user", user))
             messages.put(message("assistant", assistant))
         }
@@ -47,6 +57,9 @@ class OpenAiAgentLoop(
         }
 
         val toolDefs = openAiTools(tools.definitions())
+        // Only Google's models take a "thinking level"; if one rejects it the request is repeated without it.
+        var effort: String? = if (baseUrl.contains("generativelanguage")) settings.speedMode.effort else null
+        val cap = tokenCap(settings)
         var steps = 0
         var screenUsed = false
         val partial = StringBuilder()
@@ -56,7 +69,20 @@ class OpenAiAgentLoop(
                 .put("messages", messages)
                 .put("tools", toolDefs)
                 .put("tool_choice", "auto")
-            val response = client.send(baseUrl, apiKey, body)
+            if (cap > 0) body.put("max_tokens", cap)
+            if (effort != null) body.put("reasoning_effort", effort)
+            val started = System.nanoTime()
+            val response = try {
+                client.send(baseUrl, apiKey, body, settings.speedMode.timeoutSec)
+            } catch (e: ApiException) {
+                if (effort != null && e.status == 400) {
+                    effort = null
+                    continue
+                }
+                throw e
+            }
+            requests++
+            waitedMs += (System.nanoTime() - started) / 1_000_000L
             steps++
 
             val choices = response.optJSONArray("choices")
@@ -105,6 +131,14 @@ class OpenAiAgentLoop(
             return if (text.isEmpty() && screenUsed) "" else text.ifEmpty { "Done." }
         }
         return Lang.pick("इतने स्टेप में यह पूरा नहीं हो पाया।", "I could not finish this within $MAX_STEPS steps.")
+    }
+
+    /** A safety cap on the length of one answer. Deep mode has none. Thinking models count their thinking in it, so it stays generous. */
+    private fun tokenCap(s: Settings): Int = when {
+        s.speedMode == SpeedMode.DEEP -> 0
+        s.replyLength == ReplyLength.DETAILED -> 3500
+        s.speedMode == SpeedMode.TURBO -> 2000
+        else -> 3000
     }
 
     private fun message(role: String, text: String) = JSONObject().put("role", role).put("content", text)

@@ -238,7 +238,7 @@ class AssistantVisual {
         name = s.assistantName.ifBlank { "Assistant" }
         style = s.glowStyle
         intensity = s.glowIntensity.coerceIn(0.3f, 1f)
-        animations = s.visualAnimations
+        animations = s.visualAnimations && !com.myassistant.data.Perf.lite
         showWords = s.showWords
         theme = s.visualTheme
         inAppGlow = s.inAppGlow

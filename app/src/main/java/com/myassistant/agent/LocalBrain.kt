@@ -52,14 +52,40 @@ class LocalBrain(private val context: Context) {
             batteryAsk.matches(t) -> battery()
             coinAsk.matches(t) -> if (Random.nextBoolean()) "Heads." else "Tails."
             diceAsk.matches(t) -> "You rolled a ${Random.nextInt(1, 7)}."
-            hello.matches(t) -> "Hi! What can I do for you?"
-            thanks.matches(t) -> "You are welcome!"
-            whoAsk.matches(t) -> "I am $assistantName, your assistant on this phone."
-            howAsk.matches(t) -> "I am good, thank you. What can I do for you?"
-            bye.matches(t) -> "Bye! Call me any time."
+            hello.matches(t) -> pick(
+                "Hello bhai! \ud83d\ude0e\ud83d\udd25\nKaise ho? Aaj kya banana hai?",
+                "Arre wah, aap aa gaye! \ud83e\udd29\nBataiye, aaj kya karte hain?",
+                "Heyyy! \ud83d\ude04\u2728 Aapko dekhkar dil khush ho gaya.\nBolo, kya help chahiye?",
+                "Namaste dost! \ud83d\ude4f\ud83d\ude0a\nAaj ka din kaisa chal raha hai? Batao, kya karna hai?"
+            )
+            thanks.matches(t) -> if (hinglishAsk(t)) pick(
+                "Arre koi baat nahi yaar! \ud83d\ude0a\ud83d\udc9b Aapke liye toh hamesha hoon.",
+                "Mujhe bhi bahut accha laga! \ud83e\udd17 Aur kuch chahiye toh bolna."
+            ) else pick(
+                "You are most welcome! \ud83d\ude0a\ud83d\udc9b Always happy to help.",
+                "Aww, anytime! \ud83e\udd17 Tell me if you need anything else."
+            )
+            whoAsk.matches(t) -> if (hinglishAsk(t)) "Main $assistantName hoon, aapka apna dost aur assistant, seedha aapke phone mein! \ud83e\udd16\ud83d\udc9c\nBolo, kya karna hai?"
+                else "I am $assistantName, your friend and assistant living right inside your phone! \ud83e\udd16\ud83d\udc9c\nWhat shall we do today?"
+            howAsk.matches(t) -> if (hinglishAsk(t)) pick(
+                "Main ekdum mast hoon, aapse baat karke aur bhi accha lag raha hai! \ud83d\ude04\ud83d\udc9b\nAap batao, aap kaise ho?",
+                "Bilkul badhiya! \ud83d\ude0e\u2728 Aapka din kaisa ja raha hai?"
+            ) else pick(
+                "I am doing great, and even better now that you are here! \ud83d\ude04\ud83d\udc9b\nHow are you feeling today?",
+                "Feeling wonderful! \ud83d\ude0e\u2728 How is your day going?"
+            )
+            bye.matches(t) -> pick(
+                "Chalo phir milte hain, apna khayal rakhna! \ud83d\udc4b\ud83d\udc9b",
+                "Bye bye dost! \ud83d\ude0a Jab bhi mann kare, bas awaaz de dena."
+            )
             else -> null
         }
     }
+
+    private fun pick(vararg options: String): String = options[Random.nextInt(options.size)]
+
+    /** True when the owner wrote in Hindi or Hinglish, so the reply comes in the same language. */
+    private fun hinglishAsk(t: String) = Regex("shukriya|dhanyav|kaise|kaisi|kaun|tum|aap|tera|tumhara|aapka|kya haal|kya hal|bahut|tata|alvida").containsMatchIn(t)
 
     private fun battery(): String {
         val status = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return "I could not read the battery."

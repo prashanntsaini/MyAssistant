@@ -39,12 +39,14 @@ fun auroraBrush() = Brush.linearGradient(AuroraColors, start = Offset(0f, 0f), e
 @Composable
 fun AssistantOrb(size: Dp, active: Boolean = false, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "orb")
-    val spin by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(if (active) 2600 else 9000, easing = LinearEasing)), label = "spin")
-    val pulse by transition.animateFloat(1f, if (active) 1.12f else 1.03f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
+    val orbMode = DevPrefs.orbSpeed.value
+    val baseMs = if (active) 2600 else 9000
+    val spin by transition.animateFloat(0f, if (orbMode == 0) 0f else 360f, infiniteRepeatable(tween(if (orbMode == 2) baseMs / 2 else baseMs, easing = LinearEasing)), label = "spin")
+    val pulse by transition.animateFloat(1f, if (orbMode == 0) 1f else if (active) 1.12f else 1.03f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
     Box(modifier.size(size).graphicsLayer { scaleX = pulse; scaleY = pulse }) {
         Box(
             Modifier.size(size).graphicsLayer { rotationZ = spin }.clip(CircleShape)
-                .background(Brush.sweepGradient(listOf(AuroraBlue, AuroraViolet, AuroraPink, AuroraBlue)))
+                .background(Brush.sweepGradient(DevPrefs.orbColors()))
         )
         Canvas(Modifier.size(size)) {
             drawCircle(

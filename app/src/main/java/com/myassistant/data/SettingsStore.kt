@@ -23,7 +23,31 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDGE_GLOW("Edge glow") }
 
 /** How fast the assistant works the screen. Slower gives you more time to follow along. */
-enum class ActionSpeed(val label: String, val factor: Float) { SLOW("Slow", 1.8f), NORMAL("Normal", 1.0f), FAST("Fast", 0.5f) }
+enum class ActionSpeed(val label: String, val factor: Float) { SLOW("Slow", 1.8f), NORMAL("Normal", 1.0f), FAST("Fast", 0.5f), TURBO("Turbo", 0.3f) }
+
+/**
+ * How much the assistant trades depth for speed. Turbo answers at once and searches the web only when the answer
+ * depends on today's facts; Deep researches first and writes long answers (the old behaviour).
+ * [timeoutSec] is how long one request to an AI may take before the next model is tried. [effort] is the
+ * "thinking" level asked from models that support it (null = the model's own default).
+ */
+enum class SpeedMode(val label: String, val hint: String, val timeoutSec: Long, val effort: String?, val recentChats: Int) {
+    TURBO("Turbo", "Fastest. Short direct answers, searches only when needed", 20, "low", 6),
+    BALANCED("Balanced", "Quick answers, a little checking", 35, null, 10),
+    DEEP("Deep", "Slower. Researches first and writes long answers", 90, "medium", 60)
+}
+
+/** How long replies are. Applies on top of the speed mode. */
+enum class ReplyLength(val label: String) { SHORT("Short"), NORMAL("Normal"), DETAILED("Detailed") }
+
+/** The language of replies. Auto follows the language you speak or type. */
+enum class ReplyLanguage(val label: String) { AUTO("Auto"), HINGLISH("Hinglish"), ENGLISH("English"), HINDI("हिंदी") }
+
+/** When replies are read aloud. Typed messages can be answered silently. */
+enum class SpeakReplies(val label: String) { ALWAYS("Always"), VOICE_ONLY("Only after I speak"), NEVER("Never") }
+
+/** Visual effects. Auto switches blur and animations off on phones with little memory so the app stays smooth. */
+enum class PerfMode(val label: String) { AUTO("Auto"), FULL("Full effects"), LITE("Lite") }
 enum class VisualTheme(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 
 /** Colours of the glow and card for listening, thinking and speaking. Chosen in Settings > Look. */
@@ -125,7 +149,16 @@ data class Settings(
     val liveModel: String = DEFAULT_LIVE_MODEL,
     val liveVoice: String = "Puck",
     /** Send a small picture of the screen to the assistant about once a second while live (off until the owner turns it on). */
-    val liveScreenShare: Boolean = true
+    val liveScreenShare: Boolean = true,
+    /** v20: speed and reply style. */
+    val speedMode: SpeedMode = SpeedMode.TURBO,
+    val replyLength: ReplyLength = ReplyLength.NORMAL,
+    val replyLanguage: ReplyLanguage = ReplyLanguage.AUTO,
+    val emojis: Boolean = true,
+    val speakReplies: SpeakReplies = SpeakReplies.ALWAYS,
+    val perfMode: PerfMode = PerfMode.AUTO,
+    /** Open the connection to the server and load the phone's AI early, so the first answer does not wait. */
+    val preConnect: Boolean = true
 ) {
     /** Server mode: every AI and voice request goes through the owner's Render server, which holds all the keys. */
     val serverMode: Boolean get() = proxyUrl.isNotBlank()
@@ -222,6 +255,13 @@ class SettingsStore(private val context: Context) {
         val liveModel = stringPreferencesKey("live_model")
         val liveVoice = stringPreferencesKey("live_voice")
         val liveScreenShare = booleanPreferencesKey("live_screen_share")
+        val speedMode = stringPreferencesKey("speed_mode")
+        val replyLength = stringPreferencesKey("reply_length")
+        val replyLanguage = stringPreferencesKey("reply_language")
+        val emojis = booleanPreferencesKey("emojis")
+        val speakReplies = stringPreferencesKey("speak_replies")
+        val perfMode = stringPreferencesKey("perf_mode")
+        val preConnect = booleanPreferencesKey("pre_connect")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -277,7 +317,14 @@ class SettingsStore(private val context: Context) {
             liveDefault = p[Keys.liveDefault] ?: d.liveDefault,
             liveModel = p[Keys.liveModel] ?: d.liveModel,
             liveVoice = p[Keys.liveVoice] ?: d.liveVoice,
-            liveScreenShare = p[Keys.liveScreenShare] ?: d.liveScreenShare
+            liveScreenShare = p[Keys.liveScreenShare] ?: d.liveScreenShare,
+            speedMode = SpeedMode.entries.firstOrNull { it.name == p[Keys.speedMode] } ?: d.speedMode,
+            replyLength = ReplyLength.entries.firstOrNull { it.name == p[Keys.replyLength] } ?: d.replyLength,
+            replyLanguage = ReplyLanguage.entries.firstOrNull { it.name == p[Keys.replyLanguage] } ?: d.replyLanguage,
+            emojis = p[Keys.emojis] ?: d.emojis,
+            speakReplies = SpeakReplies.entries.firstOrNull { it.name == p[Keys.speakReplies] } ?: d.speakReplies,
+            perfMode = PerfMode.entries.firstOrNull { it.name == p[Keys.perfMode] } ?: d.perfMode,
+            preConnect = p[Keys.preConnect] ?: d.preConnect
         )
     }
 
@@ -334,6 +381,13 @@ class SettingsStore(private val context: Context) {
             p[Keys.liveModel] = s.liveModel.trim().ifEmpty { DEFAULT_LIVE_MODEL }
             p[Keys.liveVoice] = s.liveVoice
             p[Keys.liveScreenShare] = s.liveScreenShare
+            p[Keys.speedMode] = s.speedMode.name
+            p[Keys.replyLength] = s.replyLength.name
+            p[Keys.replyLanguage] = s.replyLanguage.name
+            p[Keys.emojis] = s.emojis
+            p[Keys.speakReplies] = s.speakReplies.name
+            p[Keys.perfMode] = s.perfMode.name
+            p[Keys.preConnect] = s.preConnect
         }
     }
 

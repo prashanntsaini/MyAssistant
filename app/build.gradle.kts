@@ -12,8 +12,8 @@ android {
         applicationId = "com.myassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 54
-        versionName = "5.4"
+        versionCode = 56
+        versionName = "5.6"
     }
 
     // Public release signing. The keystore never lives in the repo: CI decodes it from a secret and sets these variables.

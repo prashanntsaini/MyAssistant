@@ -16,9 +16,9 @@ class ChatHistory(private val file: File? = null) {
 
     fun all(): List<Pair<String, String>> = items.toList()
 
-    /** What goes to the model: the last 4 exchanges in full, older ones shortened, so every request is smaller and faster. */
-    fun forModel(): List<Pair<String, String>> {
-        val list = items.toList()
+    /** What goes to the model: the last 4 exchanges in full, older ones shortened, so every request is smaller and faster. [keep] limits how many exchanges are sent at all (Turbo sends fewer). */
+    fun forModel(keep: Int = Int.MAX_VALUE): List<Pair<String, String>> {
+        val list = items.toList().takeLast(keep.coerceAtLeast(1))
         return list.mapIndexed { i, (user, assistant) ->
             if (i >= list.size - 4) user to assistant
             else user.take(500) to (if (assistant.length > 450) assistant.take(450) + "..." else assistant)

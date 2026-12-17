@@ -88,7 +88,9 @@ data class Entry(
     /** When the reply arrived. The newest reply is typed out on screen only for a moment after this. */
     val at: Long = System.currentTimeMillis(),
     /** The files that went with this message. */
-    val files: List<Attachment> = emptyList()
+    val files: List<Attachment> = emptyList(),
+    /** The reply was already shown piece by piece while it was written, so it is not typed out again. */
+    val instant: Boolean = false
 )
 
 data class HomeState(
@@ -101,10 +103,13 @@ data class HomeState(
     /** Set when the cloned voice could not be used and the phone's voice spoke instead. */
     val voiceNote: String? = null,
     /** The files being sent with the current message. */
-    val files: List<Attachment> = emptyList()
+    val files: List<Attachment> = emptyList(),
+    /** The answer written so far by the model on the phone. It grows on screen while the model is still writing. */
+    val streaming: String = ""
 )
 
 private const val MAX_FOLLOW_UPS = 10
+private val phoneTaskWords = Regex("(?i)alarm|timer|remind|yaad|wifi|wi-fi|bluetooth|flash|torch|dnd|brightness|volume|awaaz|list|kharch|expense|paani|water|gaana|song|music|play|pause|next|previous|battery|\\d")
 private val STOP_WORDS = Regex("(?i)(mevora )?(stop|bas|band karo|ruk jao|रुको|रुक जाओ|बंद करो|बस|स्टॉप)")
 private val WHILE_PLAYING = Regex("(?i)mevora|mivora|मेवोरा|मिवोरा|pause|stop|next|previous|band|volume|रोको|रुको|बंद|अगला|पिछला|आवाज़|पॉज़|स्टॉप")
 
@@ -180,10 +185,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     /** Used only when the online AI is not available: a simple task first, otherwise a full written answer. */
     private suspend fun phoneAi(command: String, s: Settings, actions: MutableList<String>): String? {
         if (!offlineReady(s)) return null
-        state.update { it.copy(activity = "Thinking on the phone…") }
-        onDevice.tryHandle(command, s.onDeviceModelPath) { noteAction(actions, it) }?.let {
-            phoneTask = true
-            return it
+        state.update { it.copy(activity = "Getting your answer ready…") }
+        // Only things that sound like a phone task go through the quick task check; a normal question goes straight to the written answer, which saves a whole round of waiting.
+        if (phoneTaskWords.containsMatchIn(command)) {
+            onDevice.tryHandle(command, s.onDeviceModelPath) { noteAction(actions, it) }?.let {
+                phoneTask = true
+                return it
+            }
         }
         return offlineReply(command, s)
     }
@@ -210,14 +218,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         cm.getNetworkCapabilities(net)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }.getOrDefault(true)
 
-    /** A full answer from the model on the phone, with a short honest note that it was written offline. */
+    /** A full answer from the model on the phone. It appears on screen while it is being written. */
     private suspend fun offlineReply(command: String, s: Settings): String? {
         val recent = state.value.entries.take(2).reversed().map { it.command to it.reply }
-        val text = onDevice.chat(command, s.onDeviceModelPath, s.assistantName, recent) ?: return null
-        return text + "\n\n" + Lang.pick(
-            "(यह जवाब फ़ोन के अपने AI ने बिना इंटरनेट के लिखा है। ताज़ा बातें इंटरनेट आने पर दोबारा पूछ लेना।)",
-            "(Written by the AI on your phone, without internet. For anything recent, ask again when you are online.)"
-        )
+        state.update { it.copy(streaming = "", activity = "Writing your answer…") }
+        return onDevice.chat(command, s.onDeviceModelPath, s.assistantName, recent) { partial ->
+            state.update { it.copy(streaming = shown(partial)) }
+        }
     }
 
     /** What the model import is doing, shown in Settings. */
@@ -398,13 +405,63 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     /** How many chats are saved on this phone. */
     fun savedChats(): Int = chatStore.count()
 
-    // Saved chat comes back after the app restarts. The old short history is used once, for people who update from an older version.
-    val state = MutableStateFlow(
-        HomeState(
-            entries = chatStore.all().takeLast(300).reversed().map { Entry(it.command, it.reply, it.actions, it.at) }
-                .ifEmpty { history.all().takeLast(30).reversed().map { Entry(Lang.roman(it.first), shown(it.second), emptyList(), 0L) } }
-        )
-    )
+    /** For developer options: how many separate chats there are, and how big the chat file is. */
+    fun chatCount(): Int = chatStore.sessions().size
+    fun chatFileBytes(): Long = File(app.filesDir, "chats.json").length()
+
+    /** For developer options: unloads the offline model from memory. It loads again on the next question. */
+    fun releaseModel() { onDevice.release() }
+
+    /** The id of the chat on screen. Every time the app is opened a new chat starts; the old ones wait in the side list. */
+    private var currentSid = newSid()
+
+    /** The saved chats for the side list, newest first. */
+    val sessions = MutableStateFlow(chatStore.sessions())
+
+    /** Which saved chat is open right now. */
+    val currentChat = MutableStateFlow(currentSid)
+
+    val state = MutableStateFlow(HomeState())
+
+    private fun newSid() = "c" + System.currentTimeMillis() + (0..999).random()
+
+    private fun refreshSessions() {
+        sessions.value = chatStore.sessions()
+    }
+
+    /** Starts an empty chat. The chat that was open stays saved in the side list. */
+    fun newChat() {
+        if (job?.isActive == true) return
+        history.clear()
+        removeAttachment()
+        currentSid = newSid()
+        currentChat.value = currentSid
+        state.update { it.copy(entries = emptyList(), streaming = "", activity = "", partial = "") }
+        refreshSessions()
+    }
+
+    /** Opens an older chat from the side list and carries on from where it ended. */
+    fun openChat(sid: String) {
+        if (job?.isActive == true) return
+        val items = chatStore.itemsOf(sid)
+        history.clear()
+        items.takeLast(12).forEach { history.add(it.command, it.reply) }
+        removeAttachment()
+        currentSid = sid
+        currentChat.value = sid
+        state.update {
+            it.copy(
+                entries = items.takeLast(300).reversed().map { i -> Entry(i.command, i.reply, i.actions, i.at, instant = true) },
+                streaming = "", activity = "", partial = ""
+            )
+        }
+    }
+
+    /** Deletes one saved chat. If it is the one on screen, a fresh chat opens. */
+    fun deleteChat(sid: String) {
+        chatStore.deleteSession(sid)
+        if (sid == currentSid) newChat() else refreshSessions()
+    }
 
     /** The files the next commands are about (up to [MAX_ATTACHMENTS]). They stay until removed, so follow-up questions work. */
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
@@ -603,6 +660,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
+        // A new chat starts every time the app opens, so the model begins with a clean slate.
+        history.clear()
         autoDownloadModel()
         app.stopHandler = stopper
         visual.onTypedText = { text -> typedFromPopup(text) }
@@ -616,11 +675,30 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             app.settings.settings.map { it.wakeEnabled }.distinctUntilChanged().collect { ensureWake() }
         }
         viewModelScope.launch {
-            settings.collect { speaker.configure(it.ttsVoice, it.ttsRate, it.ttsPitch) }
+            settings.collect {
+                speaker.configure(it.ttsVoice, it.ttsRate, it.ttsPitch)
+                onDevice.speed = it.speedMode
+                onDevice.length = it.replyLength
+            }
+        }
+        // Get ready early: wake the server and load the phone's AI while the person is still opening the app.
+        viewModelScope.launch {
+            val first = app.settings.settings.first()
+            if (!first.preConnect) return@launch
+            runCatching { agent.warmUp() }
+            onDevice.speed = first.speedMode
+            onDevice.length = first.replyLength
+            if (offlineReady(first) && com.myassistant.data.Perf.canPreloadModel) onDevice.warmUp(first.onDeviceModelPath)
         }
     }
 
+    /** Opens the connection to the server before it is needed (a sleeping server takes a while to wake). */
+    private fun warmConnection() {
+        if (app.latestSettings.preConnect) runCatching { agent.warmUp() }
+    }
+
     fun listen() {
+        warmConnection()
         val s = app.latestSettings
         if (s.enabled && s.liveDefault && liveRoute(s) != null) startLive() else startCommand(null)
     }
@@ -738,6 +816,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun submit(text: String) {
+        warmConnection()
         if (text.isNotBlank()) startCommand(text.trim())
     }
 
@@ -768,8 +847,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         answer?.complete(yes)
     }
 
+    /** True while the current command was typed, not spoken (Settings > Replies can keep typed answers silent). */
+    private var typedCommand = false
+
     private fun startCommand(typed: String?) {
         if (job?.isActive == true) return
+        typedCommand = typed != null
         voice.stop()
         visual.cancelPreview()
         beginTask()
@@ -824,12 +907,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     tools.callStarted = false
                     ui.newCommand(current)
                     tools.disabled = SkillCatalog.disabledTools(current.disabledSkills)
-                    state.update { it.copy(status = Status.THINKING, partial = Lang.roman(command), activity = "Thinking…") }
+                    state.update { it.copy(status = Status.THINKING, partial = Lang.roman(command), activity = "Understanding your message…", streaming = "") }
                     visual.setLevel(0f)
                     visual.setState(VisualState.THINKING)
                     visual.setUserLine(Lang.roman(command))
                     visual.setText("")
-                    visual.setStatusLine("Thinking…")
+                    visual.setStatusLine("Understanding your message…")
                     // A macro is matched on the exact phrase and then run by the AI with the usual confirmations.
                     val files = attachments.value
                     val file = if (files.isEmpty()) null else Attachment.bundle(files)
@@ -897,7 +980,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 visual.flashError()
                 say(command, e.message ?: Lang.pick("कुछ गड़बड़ हो गई।", "Something went wrong."), actions)
             }
-            state.update { it.copy(status = Status.IDLE, partial = "", activity = "") }
+            state.update { it.copy(status = Status.IDLE, partial = "", activity = "", streaming = "") }
         }
         job?.invokeOnCompletion { cause -> if (cause == null) endTask() }
     }
@@ -940,10 +1023,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 partial = "",
                 activity = "",
                 files = emptyList(),
-                entries = (listOf(Entry(savedCommand, savedReply, savedActions, savedAt, files = it.files)) + it.entries).take(300)
+                streaming = "",
+                entries = (listOf(Entry(savedCommand, savedReply, savedActions, savedAt, files = it.files, instant = it.streaming.isNotEmpty())) + it.entries).take(300)
             )
         }
-        viewModelScope.launch(Dispatchers.IO) { runCatching { chatStore.add(savedCommand, savedReply, savedActions, savedAt) } }
+        val sid = currentSid
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { chatStore.add(savedCommand, savedReply, savedActions, savedAt, sid) }
+            refreshSessions()
+        }
     }
 
     /** True while a quick-task confirmation is shown on screen without being spoken. */
@@ -990,7 +1078,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             try {
                 // A quick task confirmed quietly is shown for a moment instead of being read out.
-                if (quietNext) delay(1100) else voice.speakAndWait(spoken(reply))
+                val mute = when (app.latestSettings.speakReplies) {
+                    com.myassistant.data.SpeakReplies.ALWAYS -> false
+                    com.myassistant.data.SpeakReplies.VOICE_ONLY -> typedCommand
+                    com.myassistant.data.SpeakReplies.NEVER -> true
+                }
+                // A silent reply stays on screen for a moment, longer when it is long, instead of being read out.
+                if (mute) delay((900 + reply.length * 12L).coerceAtMost(6000L))
+                else if (quietNext) delay(1100) else voice.speakAndWait(spoken(reply))
             } finally {
                 quietNext = false
                 meter.cancel()
@@ -1066,7 +1161,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         liveStatus = Status.IDLE
         voice.stop()
         endTask()
-        state.update { it.copy(status = Status.IDLE, partial = "", question = null, files = emptyList()) }
+        state.update { it.copy(status = Status.IDLE, partial = "", question = null, files = emptyList(), streaming = "") }
         visual.flashError()
     }
 
@@ -1074,7 +1169,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         history.clear()
         chatStore.clear()
         removeAttachment()
-        state.update { it.copy(entries = emptyList()) }
+        currentSid = newSid()
+        currentChat.value = currentSid
+        state.update { it.copy(entries = emptyList(), streaming = "") }
+        refreshSessions()
     }
 
     override fun onCleared() {
@@ -1091,9 +1189,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 private fun shown(reply: String) =
     reply.split("```").mapIndexed { i, part -> if (i % 2 == 0) Lang.roman(part) else part }.joinToString("```")
 
+/** Emojis are for the eyes; the voice would read their names out loud, so they are taken out of what is spoken. */
+private fun withoutEmoji(text: String): String = buildString {
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        val n = Character.charCount(cp)
+        val emoji = cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF || cp in 0x2B00..0x2BFF || cp == 0xFE0F || cp == 0x200D || cp in 0x2300..0x23FF
+        if (!emoji) append(text, i, i + n)
+        i += n
+    }
+}.replace(Regex("[ \\t]{2,}"), " ")
+
 /** Text for the voice: code is shown on screen, not read out. */
 private fun spoken(reply: String) =
-    reply.split("```").filterIndexed { i, _ -> i % 2 == 0 }.joinToString(" ").trim()
+    reply.split("```").filterIndexed { i, _ -> i % 2 == 0 }.joinToString(" ").let(::withoutEmoji).trim()
         .ifEmpty { Lang.pick("कोड स्क्रीन पर है।", "The code is on the screen.") }
 
 

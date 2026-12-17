@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,41 +45,32 @@ import androidx.compose.ui.unit.dp
  * - GlassGroup / GroupRow: iOS grouped lists (rounded block, thin dividers, coloured icon tiles).
  */
 
-private fun glassFill(dark: Boolean) = if (dark) Color(0xFFFFFFFF).copy(alpha = 0.075f) else Color(0xFFFFFFFF).copy(alpha = 0.62f)
+private fun glassA(a: Float): Float = (a * DevPrefs.glassOpacity.value).coerceIn(0f, 1f)
+
+private fun glassFill(dark: Boolean) = if (dark) Color(0xFFFFFFFF).copy(alpha = glassA(0.08f)) else Color(0xFF000000).copy(alpha = glassA(0.045f))
 
 private fun glassEdge(dark: Boolean) = Brush.linearGradient(
-    if (dark) listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.14f))
-    else listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.25f), Color.White.copy(alpha = 0.70f)),
+    if (!DevPrefs.glassBorder.value) listOf(Color.Transparent, Color.Transparent)
+    else if (dark) listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.12f))
+    else listOf(Color.Black.copy(alpha = 0.12f), Color.Black.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.10f)),
     start = Offset(0f, 0f), end = Offset(400f, 400f)
 )
 
 /** A translucent glass surface with a thin lit edge. */
 @Composable
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), strong: Boolean = false): Modifier {
-    val dark = isSystemInDarkTheme()
-    val fill = if (strong) glassFill(dark).copy(alpha = if (dark) 0.13f else 0.80f) else glassFill(dark)
+    val dark = appIsDark()
+    val fill = if (strong) glassFill(dark).copy(alpha = glassA(if (dark) 0.13f else 0.07f)) else glassFill(dark)
     return this
         .clip(shape)
         .background(fill, shape)
         .border(BorderStroke(0.8.dp, glassEdge(dark)), shape)
 }
 
-/** The soft colour glow behind the whole app. */
+/** The background behind the whole app: plain white or plain black, the same as the phone's own light or dark mode. */
 @Composable
 fun GlassBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val base = if (dark) listOf(Color(0xFF07070F), Color(0xFF0D0B1E)) else listOf(Color(0xFFF3F1FF), Color(0xFFE9F1FF))
-    val a = if (dark) 0.40f else 0.38f
-    Box(modifier.fillMaxSize().background(Brush.verticalGradient(base))) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            fun blob(color: Color, cx: Float, cy: Float, r: Float) =
-                drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), Color.Transparent), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
-            blob(AuroraViolet, w * 0.15f, h * 0.10f, w * 0.85f)
-            blob(AuroraBlue, w * 0.95f, h * 0.38f, w * 0.80f)
-            blob(AuroraPink, w * 0.10f, h * 0.85f, w * 0.80f)
-        }
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         content()
     }
 }
@@ -219,13 +209,13 @@ val IosYellow = Color(0xFFFFCC00)
 /** Translucent fill for Surface(color = ...) places. */
 @Composable
 fun glassSurface(strong: Boolean = false): Color {
-    val dark = isSystemInDarkTheme()
-    return if (strong) glassFill(dark).copy(alpha = if (dark) 0.13f else 0.80f) else glassFill(dark)
+    val dark = appIsDark()
+    return if (strong) glassFill(dark).copy(alpha = glassA(if (dark) 0.13f else 0.07f)) else glassFill(dark)
 }
 
 /** Thin lit edge for Surface(border = ...) places. */
 @Composable
-fun glassBorder(): BorderStroke = BorderStroke(0.8.dp, glassEdge(isSystemInDarkTheme()))
+fun glassBorder(): BorderStroke = BorderStroke(0.8.dp, glassEdge(appIsDark()))
 
 /** Page title with a back arrow, shared by the glass screens. */
 @Composable
