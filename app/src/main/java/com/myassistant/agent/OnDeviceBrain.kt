@@ -64,9 +64,6 @@ class OnDeviceBrain(private val context: Context, private val tools: Tools) {
         val options = LlmInference.LlmInferenceOptions.builder()
             .setModelPath(path)
             .setMaxTokens(tokens)
-            .setTopK(40)
-            .setTemperature(0.4f)
-            .setRandomSeed(7)
             .build()
         llm = LlmInference.createFromOptions(context, options)
         loadedPath = path
