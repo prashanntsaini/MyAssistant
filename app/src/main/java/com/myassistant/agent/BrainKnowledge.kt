@@ -43,7 +43,7 @@ object BrainKnowledge {
 
     private val webWord = Regex("\\b(web|website|browser|chrome|online|site|player)\\b|ब्राउज़र|वेब")
     private val structureWord = Regex(
-        "structure|layout|design|screen|kaise (?:chalta|dikhta|dikhti|bana|kaam karta)|kaisa dikhta|samjhao|samjha do|explain|how (?:does|is)|" +
+        "structure|layout|design|kaise (?:chalta|dikhta|dikhti|bana|kaam karta)|kaisa dikhta|samjhao|samjha do|explain|how (?:does|is)|" +
             "what does .* look like|kya kya hota hai|ka dhancha|ki banawat|padho|padh ke batao"
     )
 
@@ -73,6 +73,7 @@ object BrainKnowledge {
     /** The answer, or null so the next step (quick tasks, then the AI) handles it. [t] is already cleaned and lower case. */
     fun answer(t: String, today: LocalDate = LocalDate.now()): String? {
         if (t.isEmpty() || t.length > 80) return null
+        if (YtCommand.parse(t) != null) return null   // a command, not a question
 
         // ---- structure of the apps and sites ----
         val site = siteIn(t)

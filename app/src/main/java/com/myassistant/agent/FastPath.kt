@@ -182,6 +182,22 @@ class FastPath(private val tools: Tools) {
     suspend fun tryHandle(raw: String, onAction: (String) -> Unit): String? {
         val text = normalize(raw)
         if (text.isEmpty()) return null
+        YtCommand.parse(text)?.let { cmd ->
+            val result = tools.execute("play_song", JSONObject().put("song", cmd.song).put("app", cmd.app))
+            onAction("play_song: ${if (result.ok) "done" else "failed"}")
+            if (!result.ok) return result.message
+            val playing = com.myassistant.data.Lang.pick("${cmd.song} चला दिया।", "Playing ${cmd.song}.")
+            if (!cmd.fullscreen) return playing
+            // The video page needs a moment to load before its full screen button exists.
+            var full = false
+            for (attempt in 1..3) {
+                kotlinx.coroutines.delay(2000)
+                full = tools.execute("app_action", JSONObject().put("action", "fullscreen")).ok
+                if (full) break
+            }
+            onAction("app_action fullscreen: ${if (full) "done" else "failed"}")
+            return if (full) playing else "$playing " + com.myassistant.data.Lang.pick("फुल स्क्रीन नहीं हो पाया।", "Full screen did not work.")
+        }
         smart(text, onAction)?.let { return it }
         chatMessage(raw, onAction)?.let { return it }
 
