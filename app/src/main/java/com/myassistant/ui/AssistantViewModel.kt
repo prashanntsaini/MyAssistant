@@ -706,10 +706,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Where a live conversation connects: the owner's server, or Google with the phone's own Gemini key. Null when neither is set. */
-    private fun liveRoute(s: Settings): LiveRoute? = if (s.serverMode) {
-        app.settings.proxyToken().takeIf { it.isNotBlank() }?.let { LiveRoute.Server(s.proxyUrl.trim(), it) }
-    } else {
-        app.settings.key(Provider.GEMINI).takeIf { it.isNotBlank() }?.let { LiveRoute.Direct(it) }
+    private fun liveRoute(s: Settings): LiveRoute? {
+        // The owner's own key goes straight to Google: one hop less, and no sleeping server to wake up.
+        val own = app.settings.key(Provider.GEMINI)
+        if (own.isNotBlank()) return LiveRoute.Direct(own)
+        if (!s.serverMode) return null
+        return app.settings.proxyToken().takeIf { it.isNotBlank() }?.let { LiveRoute.Server(s.proxyUrl.trim(), it) }
     }
 
     /** Starts a realtime conversation: talk freely, interrupt any time, the assistant can use the whole phone. */
@@ -733,7 +735,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         state.update { it.copy(status = Status.THINKING, partial = "", voiceNote = null) }
         visual.setState(VisualState.THINKING)
         visual.setText("")
-        val session = LiveSession(route, s, tools, ui, { claudeLoop.systemPrompt(it) }, app.packageName, liveHost)
+        val session = LiveSession(route, s, tools, ui, { claudeLoop.systemPrompt(it.copy(speedMode = com.myassistant.data.SpeedMode.TURBO)) }, app.packageName, liveHost)
         live = session
         session.start()
     }
@@ -910,7 +912,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         break
                     }
                     // What the microphone heard: the owner's own fixes first, then the built-in dictionary (never touching taught words).
-                    if (typed == null) command = com.myassistant.data.Dictionary.fix(speech.corrections.apply(command), speech.corrections.rightWords().map { it.lowercase() }.toSet())
+                    if (typed == null) {
+                        // Taught words, saved contact names and nicknames are never "corrected".
+                        val keep = speech.corrections.rightWords().flatMap { it.lowercase().split(' ') }.toMutableSet()
+                        runCatching {
+                            com.myassistant.data.ContactBook.all.value.forEach { c ->
+                                c.names().forEach { n -> n.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.forEach { keep.add(it) } }
+                            }
+                        }
+                        command = com.myassistant.data.Dictionary.fix(speech.corrections.apply(command), keep)
+                    }
                     command = Spelling.fixNames(command)
                     actions.clear()
                     tools.callStarted = false

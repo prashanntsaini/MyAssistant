@@ -12,8 +12,10 @@ android {
         applicationId = "com.myassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 57
-        versionName = "5.7"
+        versionCode = 58
+        versionName = "5.8"
+        // Phones only: leaving out x86 native libraries makes the APK much smaller.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Public release signing. The keystore never lives in the repo: CI decodes it from a secret and sets these variables.
@@ -46,6 +48,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

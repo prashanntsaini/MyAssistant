@@ -38,7 +38,7 @@ object ToolStatus {
         "speaker_on" -> "Turning speaker on…"
         "open_profile" -> "Opening profile…"
         "read_screen" -> "Reading screen…"
-        "click", "long_press" -> "Tapping…"
+        "click", "tap_text", "long_press" -> "Tapping…"
         "type_text" -> "Typing…"
         "press_enter" -> "Pressing Enter…"
         "scroll", "swipe" -> "Scrolling…"

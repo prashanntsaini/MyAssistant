@@ -40,7 +40,7 @@ jobs:
           SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
           yes | "$SDKM" --licenses > /dev/null || true
 
-      # Public release: a tag like v4.0 must be signed with YOUR keystore (see DEPLOY.md). Other pushes build a test APK.
+      # Public release: a tag like v4.0 must be signed with YOUR keystore. Other pushes build a test APK.
       - name: Prepare signing key
         id: signing
         env:
@@ -51,7 +51,7 @@ jobs:
             echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "::error::Release tag without signing key. Add the ANDROID_KEYSTORE_* secrets (DEPLOY.md, step 3)."
+            echo "::error::Release tag without signing key. Add the ANDROID_KEYSTORE_* secrets."
             exit 1
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
@@ -65,6 +65,7 @@ jobs:
         run: |
           chmod +x gradlew
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            ./gradlew testDebugUnitTest --stacktrace
             ./gradlew assembleRelease --stacktrace
             cp app/build/outputs/apk/release/app-release.apk Mevora-Android.apk
           else

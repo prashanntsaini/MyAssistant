@@ -31,34 +31,36 @@ class SongPlayer(
     @Volatile var lastApp: String = ""
         private set
 
+    @Volatile private var waiting: Pair<String, Long>? = null
+
+    /** The song we asked "where?" about, if this short reply names an app (within one minute). */
+    fun answer(reply: String): Pair<String, String>? {
+        val (song, at) = waiting ?: return null
+        val app = brain.explicitApp(reply) ?: return null
+        if (reply.split(" ").size > 5 || System.currentTimeMillis() - at > 60_000) return null
+        waiting = null
+        return song to if (app == "ytmusic") "youtube music" else app
+    }
+
     suspend fun play(song: String, app: String): ActionResult {
         val said = song.trim()
         if (said.isEmpty()) return ActionResult(false, "Which song should I play?")
+        if (brain.explicitApp(app) == null) {
+            waiting = said to System.currentTimeMillis()
+            return ActionResult(false, "YouTube, Spotify ya YouTube Music, kis par chalau?")
+        }
+        waiting = null
         val plan = brain.resolve(said, app)
         var used = plan.app
-        val result = when (plan.app) {
-            "youtube" -> {
-                val r = ui.playYoutubeVideo(plan.query)
-                if (r.ok) r else {
-                    // The YouTube app could not be driven (not allowed, not installed, no results): YouTube Music instead.
-                    used = "ytmusic"
-                    media.play(plan.query, "youtube music")
-                }
-            }
+        // Only the app the owner chose, and success only when its player confirms it.
+        val pkg = packages.getValue(if (plan.app == "youtube" || plan.app == "ytmusic") plan.app else "spotify")
+        val before = runCatching { session(pkg)?.let(::title) }.getOrNull()
+        val opened = when (plan.app) {
+            "youtube" -> ui.playYoutubeVideo(plan.query)
             "ytmusic" -> media.play(plan.query, "youtube music")
-            else -> {
-                val r = playSpotify(plan.query)
-                if (r.ok) r else {
-                    // Spotify app missing or stuck: Spotify Web Player in the browser, then YouTube as the last way.
-                    val web = ui.playSpotifyWeb(plan.query)
-                    if (web.ok) { used = "spotify_web"; web }
-                    else {
-                        val yt = ui.playYoutubeVideo(plan.query)
-                        if (yt.ok) { used = "youtube"; yt } else r
-                    }
-                }
-            }
+            else -> media.play(plan.query, "spotify")
         }
+        val result = if (opened.ok) confirm(pkg, plan.query, before) else opened
         if (result.ok) {
             lastApp = used
             // Spotify web is remembered as Spotify: the owner asked for Spotify, the browser was only the way.
@@ -69,32 +71,29 @@ class SongPlayer(
         return result
     }
 
-    /**
-     * Starts the song and does not give up while the app is still waking up: wait for sound, press Play a few times,
-     * then check again. Spotify sometimes opens on the song but stays paused, or shows a banner first.
-     */
-    private suspend fun playSpotify(query: String): ActionResult {
-        val r = media.play(query, "spotify")
-        if (!r.ok) return r
-        if (waitForSound(3200)) return r
-        for (attempt in 0 until 3) {
-            // Spotify opened but nothing is playing yet: press its play button, then listen again.
-            val tap = ui.appAction("play")
-            if (waitForSound(if (tap.ok) 2200 else 1200)) return ActionResult(true, "Playing $query.")
-            if (!tap.ok) delay(700)
-        }
-        return if (audio?.isMusicActive == true) ActionResult(true, "Playing $query.")
-        else ActionResult(false, "Spotify opened but the song did not start.")
-    }
+    private fun session(pkg: String) = context.getSystemService(MediaSessionManager::class.java)
+        ?.getActiveSessions(ComponentName(context, AssistantNotificationListener::class.java))
+        ?.firstOrNull { it.packageName == pkg }
 
-    private suspend fun waitForSound(ms: Long): Boolean {
-        var waited = 0L
-        while (waited < ms) {
-            if (audio?.isMusicActive == true) return true
-            delay(200)
-            waited += 200
+    private fun title(c: android.media.session.MediaController) =
+        c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+
+    /** Playing means: this app's player is in PLAYING state with a new title, or one that matches the request. */
+    private suspend fun confirm(pkg: String, query: String, before: String?): ActionResult {
+        if (runCatching { session(pkg) }.isFailure)
+            return ActionResult(false, "App khol diya, par gaana chala ya nahi ye check nahi kar sakta. Notification access on kijiye.")
+        val words = query.lowercase().split(" ").filter { it.length > 2 }
+        for (i in 1..24) {
+            delay(250)
+            val c = runCatching { session(pkg) }.getOrNull()
+            val now = c?.let(::title).orEmpty()
+            val playing = c?.playbackState?.state == PlaybackState.STATE_PLAYING
+            if (playing && now.isNotBlank() && (now != before || words.any { now.lowercase().contains(it) }))
+                return ActionResult(true, "Playing $now.")
+            // Opened on the song but paused: press play once through the player itself.
+            if (i == 12 && c != null && now != before) c.transportControls.play()
         }
-        return audio?.isMusicActive == true
+        return ActionResult(false, "App khula, par gaana start nahi hua.")
     }
 
     private val packages = mapOf(

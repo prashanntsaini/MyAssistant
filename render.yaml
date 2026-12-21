@@ -26,7 +26,7 @@ services:
         sync: false
       # Public release: the app gets a free token by itself. Claude and voice stay owner-only.
       - key: PUBLIC_SIGNUP
-        value: "on"
+        value: "off"
       - key: FREE_DAILY_LIMIT
         value: "40"
       - key: SIGNUP_PER_IP_PER_DAY

@@ -87,7 +87,7 @@ object Dictionary {
             val raw = m.value
             val low = raw.lowercase()
             var replacement: String? = if (low in keep) null else d.variants[low]
-            if (replacement == null && spell && low.length >= 4 && low !in keep && !d.rank.containsKey(low)) {
+            if (replacement == null && spell && low.length >= 5 && low !in keep && !d.rank.containsKey(low)) {
                 val shouting = raw.length > 1 && raw.all { it.isUpperCase() }
                 val name = raw[0].isUpperCase() && n > 0
                 val prev = tokens.getOrNull(n - 1)?.value?.lowercase()

@@ -23,7 +23,20 @@ object Lang {
 
     private class Part(var head: String, var vowel: String, var inherent: Boolean, var tail: String = "")
 
-    fun roman(text: String): String = word.replace(nfd(text)) { Spelling.of(it.value) ?: common[it.value] ?: convert(it.value) }.replace('।', '.')
+    private val romanCache = object : LinkedHashMap<String, String>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 300
+    }
+
+    /** Devanagari to Hinglish. Remembers recent answers: the screen asks for the same text again on every redraw. */
+    fun roman(text: String): String {
+        if (text.none { it in '\u0900'..'\u097F' }) return text
+        synchronized(romanCache) { romanCache[text]?.let { return it } }
+        val out = convertText(text)
+        synchronized(romanCache) { romanCache[text] = out }
+        return out
+    }
+
+    private fun convertText(text: String): String = word.replace(nfd(text)) { Spelling.of(it.value) ?: common[it.value] ?: convert(it.value) }.replace('।', '.')
         .map { if (it in '०'..'९') '0' + (it - '०') else it }.joinToString("")
 
     private fun convert(w: String): String {

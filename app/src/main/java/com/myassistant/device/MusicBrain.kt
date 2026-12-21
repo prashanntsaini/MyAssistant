@@ -61,8 +61,8 @@ class MusicBrain(context: Context) {
         val w = word.lowercase(Locale.ROOT)
         return when {
             w == "ytmusic" || (w.contains("youtube") && w.contains("music")) -> "ytmusic"
-            w.contains("youtube") || w == "yt" -> "youtube"
-            w.contains("spotify") -> "spotify"
+            w.contains("youtube") || w.contains("you tube") || w.contains("यूट्यूब") || w == "yt" -> "youtube"
+            w.contains("spotify") || w.contains("स्पॉटिफ") -> "spotify"
             else -> null
         }
     }

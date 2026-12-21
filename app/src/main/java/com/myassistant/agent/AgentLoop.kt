@@ -29,9 +29,39 @@ internal suspend fun runToolBatch(tools: Tools, calls: List<Pair<String, JSONObj
     }
 }
 
+/**
+ * Older tool results (above all full screen readings) are never looked at again, but every model call re-sends them.
+ * Shortening all but the newest [keepLast] keeps each step small, so the loop stays fast and cheap on long jobs.
+ */
+internal fun trimOldToolResults(messages: JSONArray, keepLast: Int = 2, maxChars: Int = 400) {
+    val withResults = (0 until messages.length()).filter { i ->
+        val m = messages.getJSONObject(i)
+        m.optString("role") == "user" &&
+            m.optJSONArray("content")?.optJSONObject(0)?.optString("type") == "tool_result"
+    }
+    withResults.dropLast(keepLast).forEach { i ->
+        val arr = messages.getJSONObject(i).getJSONArray("content")
+        for (j in 0 until arr.length()) {
+            val r = arr.optJSONObject(j) ?: continue
+            val c = r.optString("content")
+            if (c.length > maxChars) r.put("content", c.take(maxChars) + " ...[older result shortened]")
+        }
+    }
+}
+
+/** Same idea for the OpenAI-style format, where each result is its own message with role "tool". */
+internal fun trimOldToolMessages(messages: JSONArray, keepLast: Int = 4, maxChars: Int = 400) {
+    val tool = (0 until messages.length()).filter { messages.getJSONObject(it).optString("role") == "tool" }
+    tool.dropLast(keepLast).forEach { i ->
+        val m = messages.getJSONObject(i)
+        val c = m.optString("content")
+        if (c.length > maxChars) m.put("content", c.take(maxChars) + " ...[older result shortened]")
+    }
+}
+
 /** Tools that operate other apps. While these run, the assistant stays silent (Skydive style). */
 internal val SCREEN_TOOLS = setOf(
-    "read_screen", "click", "long_press", "type_text", "press_enter", "scroll", "swipe", "scroll_screen",
+    "read_screen", "click", "tap_text", "long_press", "type_text", "press_enter", "scroll", "swipe", "scroll_screen",
     "play_screen_video", "app_action", "back", "home", "wait_for_text", "open_app", "open_url", "youtube_search",
     "play_song", "media_control", "play_store_install", "wait_until_installed", "open_profile", "send_message", "message_contact"
 )
@@ -81,6 +111,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
         var screenUsed = false
         val partial = StringBuilder()
         while (steps < MAX_STEPS) {
+            trimOldToolResults(messages)
             val body = JSONObject()
                 .put("model", settings.model)
                 .put("max_tokens", 8192)
@@ -187,7 +218,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
               law, science, products or anything that can change). Cross-check the results before you write.
             - Then write a thorough answer of AT LEAST 200 words (usually 250 to 400). Open with the direct answer, then give the
               key facts, background, examples, trade-offs or steps, and end with a one-line takeaway. Short paragraphs, plain text.
-            - Say honestly when sources disagree, when results are thin, or when something is uncertain. Never invent facts,
+            - Say honestly when sources disagree, when results are thin, or when something is uncertain. Never guess a button, app or contact; if unsure, ask one short question. Never invent facts,
               numbers, quotes or sources.
             - Questions about the developer, the creator or Apaar Group are answered from APAAR PROFILE below, with no web search.
             - Exceptions that stay short: phone actions, greetings, thanks, yes/no confirmations, and when the owner asks for a short
@@ -198,7 +229,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             - Answer straight away from what you know. Call web_search only when the answer depends on today's facts (news, prices, scores,
               weather, laws, health, new products), with ONE call, or two in the same step if really needed.
             - Write a clear answer of about 60 to 150 words: the direct answer first, then the key facts or steps. Plain short paragraphs.
-            - Never invent facts, numbers, quotes or sources; say so when you are unsure.
+            - Never guess a button, app or contact; if unsure, ask one short question. Never invent facts, numbers, quotes or sources; say so when you are unsure.
             - Questions about the developer, the creator or Apaar Group are answered from APAAR PROFILE below, with no web search.
             - If the owner asks for detail, a deep explanation or research, give a fuller answer.
             """.trimIndent()
@@ -208,7 +239,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
               Call web_search only when the answer truly depends on today's facts (news, live scores, prices, weather, laws), and then only ONE call.
             - Keep it short: 1 to 4 sentences, under 60 words. Direct answer first, no long intro, no recap, no list unless asked.
             - Only when the owner explicitly asks for detail, a full explanation, steps or research, write a fuller answer.
-            - Never invent facts, numbers, quotes or sources; say so briefly when you are unsure.
+            - Never guess a button, app or contact; if unsure, ask one short question. Never invent facts, numbers, quotes or sources; say so briefly when you are unsure.
             - Questions about the developer, the creator or Apaar Group are answered from APAAR PROFILE below, with no web search.
             """.trimIndent()
         }

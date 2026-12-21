@@ -64,6 +64,7 @@ class OpenAiAgentLoop(
         var screenUsed = false
         val partial = StringBuilder()
         while (steps < MAX_STEPS) {
+            trimOldToolMessages(messages)
             val body = JSONObject()
                 .put("model", model)
                 .put("messages", messages)

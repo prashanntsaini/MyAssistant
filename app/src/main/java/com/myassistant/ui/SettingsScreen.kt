@@ -776,6 +776,17 @@ private fun LivePage(draft: Settings, onChange: (Settings) -> Unit) {
         "Say bye after a YouTube video starts", "When a YouTube video begins playing, Live says a short goodbye and ends, so it does not talk over the video.",
         draft.liveByeAfterVideo
     ) { onChange(draft.copy(liveByeAfterVideo = it)) }
+    val store = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.myassistant.App).settings
+    var ownKey by remember { mutableStateOf(store.key(com.myassistant.data.Provider.GEMINI)) }
+    OutlinedTextField(
+        value = ownKey,
+        onValueChange = { ownKey = it; store.setKey(com.myassistant.data.Provider.GEMINI, it) },
+        label = { Text("My Gemini API key (fastest)") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Hint("With your own key, Live connects straight to Google without the server. Stored encrypted on this phone.")
     Label("Voice")
     LIVE_VOICES.chunked(4).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

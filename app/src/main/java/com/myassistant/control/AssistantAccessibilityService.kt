@@ -372,7 +372,8 @@ class AssistantAccessibilityService : AccessibilityService() {
         val wait = 1_000L - (System.currentTimeMillis() - lastShot)
         if (wait > 0) kotlinx.coroutines.delay(wait)
         lastShot = System.currentTimeMillis()
-        val shot: android.accessibilityservice.AccessibilityService.ScreenshotResult = suspendCancellableCoroutine { cont ->
+        val shot: android.accessibilityservice.AccessibilityService.ScreenshotResult = try {
+            suspendCancellableCoroutine { cont ->
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
                     if (cont.isActive) cont.resume(screenshot) else screenshot.hardwareBuffer.close()
@@ -382,6 +383,11 @@ class AssistantAccessibilityService : AccessibilityService() {
                     if (cont.isActive) cont.resumeWith(Result.failure(IllegalStateException("screenshot error $errorCode")))
                 }
             })
+        }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
         }
         return try {
             val hardware = android.graphics.Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace) ?: return null

@@ -39,7 +39,7 @@ internal fun pcmLevel(data: ByteArray, length: Int): Float {
 class LiveMic(private val onChunk: (ByteArray, Int) -> Unit, private val onLevel: (Float) -> Unit) {
     companion object {
         const val SAMPLE_RATE = 16_000
-        private const val CHUNK_MS = 40
+        private const val CHUNK_MS = 20
     }
 
     @Volatile private var running = false
@@ -175,6 +175,7 @@ class LivePlayer {
                 )
                 .setBufferSizeInBytes(maxOf(minimum * 2, SAMPLE_RATE / 2)) // about 250 ms: small, so an interruption is fast
                 .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
         } catch (e: Exception) {
             return null

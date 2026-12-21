@@ -150,6 +150,7 @@ class UiController(
             !it.text.isNullOrBlank() || !it.contentDescription.isNullOrBlank() || it.isClickable || it.isEditable || it.isScrollable
         }.take(MAX_NODES)
         nodes = useful
+        marks = useful.map { mark(it) }
         snapshotPackage = packageName
         screenWasRead = true
         val array = JSONArray()
@@ -202,8 +203,83 @@ class UiController(
         if (current != snapshotPackage || !node.refresh()) {
             return null to ActionResult(false, "The screen changed. Call read_screen again.")
         }
+        // Lists reuse their rows: the same node can now show something else, so never tap on an old reading.
+        if (marks.getOrNull(index) != mark(node)) {
+            return null to ActionResult(false, "That item changed. Call read_screen again, or use tap_text.")
+        }
         blocked(current)?.let { return null to ActionResult(false, it) }
         return node to null
+    }
+
+    /** What each node showed when it was read, to confirm it is still the same control before touching it. */
+    private var marks = emptyList<String>()
+
+    /** Makes [node] the one node [click] will use. Keeps nodes, marks and package together so [target] accepts it. */
+    private fun select(node: AccessibilityNodeInfo, packageName: String) {
+        nodes = listOf(node)
+        marks = listOf(mark(node))
+        snapshotPackage = packageName
+    }
+
+    private fun mark(n: AccessibilityNodeInfo) =
+        "${n.viewIdResourceName}|${n.className}|${if (n.isEditable) "" else n.text}|${n.contentDescription}"
+
+    /** A fingerprint of what is on screen. It stays on the phone and only tells whether something changed. */
+    private fun signature(): Int {
+        val top = root() ?: return 0
+        var hash = top.packageName?.toString().hashCode()
+        val r = Rect()
+        visibleNodes(top).forEach {
+            it.getBoundsInScreen(r)
+            hash = 31 * hash + "${it.text}|${it.contentDescription}|${it.isChecked}|${it.isSelected}|${r.left},${r.top}".hashCode()
+        }
+        return hash
+    }
+
+    /** Returns as soon as the screen has changed and stopped moving. False when nothing visibly changed.
+     *  The waits scale with Settings > Action speed, so the Rapid lane does not sit out the full human-paced window. */
+    private suspend fun settle(before: Int): Boolean {
+        val f = settings.actionSpeed.factor.coerceIn(0.4f, 1.5f)
+        val maxMs = (700 * f).toLong()
+        val quietMs = (450 * f).toLong()
+        val poll = if (rapid) 20L else 50L
+        val start = SystemClock.uptimeMillis()
+        var last = before
+        var changed = false
+        while (SystemClock.uptimeMillis() - start < maxMs) {
+            delay(poll)
+            val now = signature()
+            if (now != before) changed = true
+            if (changed && now == last) return true
+            if (!changed && SystemClock.uptimeMillis() - start >= quietMs) return false
+            last = now
+        }
+        return changed
+    }
+
+    /** Taps the one control showing exactly this text or description. Several matches: taps nothing and lists them. */
+    suspend fun tapText(wanted: String): ActionResult {
+        if (service == null) return ActionResult(false, NOT_ENABLED)
+        val text = wanted.trim()
+        if (text.isEmpty()) return ActionResult(false, "Missing argument: text")
+        val top = root() ?: return ActionResult(false, "The screen cannot be read right now.")
+        val packageName = top.packageName?.toString().orEmpty()
+        blocked(packageName)?.let { return ActionResult(false, it) }
+        val all = visibleNodes(top)
+        fun matches(exact: Boolean) = all.filter { n ->
+            listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any {
+                if (exact) it.trim().equals(text, ignoreCase = true) else it.contains(text, ignoreCase = true)
+            }
+        }.distinctBy { n -> Rect().also { (clickableAncestor(n, false) ?: n).getBoundsInScreen(it) } }
+        val found = matches(true).ifEmpty { matches(false) }
+        if (found.isEmpty()) return ActionResult(false, "'$text' is not on the screen. Call read_screen or scroll.")
+        if (found.size > 1) {
+            return ActionResult(false, "${found.size} controls match '$text', so nothing was tapped. Call read_screen and click the right node.")
+        }
+        nodes = found
+        marks = found.map { mark(it) }
+        snapshotPackage = packageName
+        return click(0, long = false)
     }
 
     private fun labels(node: AccessibilityNodeInfo): List<String> {
@@ -271,10 +347,10 @@ class UiController(
         if (packageName in UiPolicy.socialApps) delay(Random.nextLong(1500, 6000))
     }
 
-    private suspend fun afterAction(done: String): ActionResult {
-        pause(280)
+    private suspend fun afterAction(done: String, before: Int): ActionResult {
+        val note = if (settle(before)) "" else " Nothing visibly changed, so do not assume it worked; check the screen."
         val screen = readScreen()
-        return ActionResult(true, "$done Screen now: ${screen.message}")
+        return ActionResult(true, "$done$note Screen now: ${screen.message}")
     }
 
     suspend fun click(index: Int, long: Boolean, quick: Boolean = false): ActionResult {
@@ -317,6 +393,7 @@ class UiController(
             val r = Rect().also { again.getBoundsInScreen(it) }
             service?.showTapRing(r.exactCenterX(), r.exactCenterY())
         }
+        val before = signature()
         var ok = clickableAncestor(again, long)?.performAction(action) == true
         if (!ok) {
             val b = Rect().also { again.getBoundsInScreen(it) }
@@ -326,10 +403,9 @@ class UiController(
         if (!ok) return ActionResult(false, "The tap did not work.")
         record(packageName, risk)
         if (quick) {
-            pause(200)
-            return ActionResult(true, "Tapped.")
+            return ActionResult(true, if (settle(before)) "Tapped." else "Tapped, but nothing visibly changed.")
         }
-        return afterAction("Tapped.")
+        return afterAction("Tapped.", before)
     }
 
     private fun typedText(): String {
@@ -346,13 +422,35 @@ class UiController(
     private fun isSecret(node: AccessibilityNodeInfo) = node.isPassword ||
         UiPolicy.isSecretField("${node.hintText ?: ""} ${node.contentDescription ?: ""}", node.viewIdResourceName.orEmpty())
 
+    /**
+     * Sets the text and checks that it really landed. Some apps redraw their box and drop the first attempt, which showed up as
+     * missing or wrong words. Tries up to three times, focusing the box between tries.
+     */
+    private suspend fun writeText(node: AccessibilityNodeInfo, text: String): Boolean {
+        val want = text.trim()
+        repeat(3) { attempt ->
+            if (attempt > 0) {
+                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                delay(if (rapid) 30 else 80)
+            }
+            if (setText(node, text)) {
+                if (!node.refresh()) return true
+                val now = node.text?.toString().orEmpty().trim()
+                if (now == want || now.contains(want)) return true
+            }
+        }
+        return false
+    }
+
     suspend fun typeText(index: Int, text: String): ActionResult {
         val (node, problem) = target(index)
         if (node == null) return problem!!
         if (!node.isEditable) return ActionResult(false, "That element does not accept text.")
         if (isSecret(node)) return ActionResult(false, "The assistant never types passwords, PINs or OTPs.")
         humanDelay(snapshotPackage)
-        return if (setText(node, text)) afterAction("Typed.") else ActionResult(false, "Typing failed.")
+        val before = signature()
+        return if (writeText(node, text)) afterAction("Typed.", before) else ActionResult(false, "The text did not stay in the box. Call read_screen and try again.")
     }
 
     /** Presses the keyboard's enter or send key on a text box. */
@@ -375,11 +473,12 @@ class UiController(
         val (again, changed) = target(index)
         if (again == null) return changed!!
         if (again.text?.toString().orEmpty() != typed) return ActionResult(false, "The text changed. Nothing was sent.")
+        val before = signature()
         if (!again.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
             return ActionResult(false, "Enter did not work here.")
         }
         record(packageName, risk)
-        return afterAction("Pressed enter.")
+        return afterAction("Pressed enter.", before)
     }
 
     /** Swipes inside the middle of the screen, so the notification shade is never pulled down. */
@@ -408,6 +507,22 @@ class UiController(
      */
     suspend fun appAction(moveId: String): ActionResult {
         if (service == null) return ActionResult(false, NOT_ENABLED)
+        val swipe = moveId.lowercase().trim()
+        if (swipe == "next_short" || swipe == "prev_short") {
+            val screen = root() ?: return ActionResult(false, "The screen cannot be read right now.")
+            val shorts = Regex("(?i)reel|clips_|remix")
+            if (visibleNodes(screen).none { shorts.containsMatchIn("${it.viewIdResourceName} ${it.contentDescription}") })
+                return ActionResult(false, "Shorts or Reels is not open, so I did not swipe.")
+            val m = context.resources.displayMetrics
+            val x = m.widthPixels / 2f
+            val low = m.heightPixels * 0.75f
+            val high = m.heightPixels * 0.25f
+            service?.gesture(Path().apply {
+                moveTo(x, if (swipe == "next_short") low else high)
+                lineTo(x, if (swipe == "next_short") high else low)
+            }, 250)
+            return ActionResult(true, "Swiped.")
+        }
         val move = AppKnowledge.moves[moveId.lowercase().trim()]
             ?: return ActionResult(false, "Unknown action '$moveId'. Known: ${AppKnowledge.moves.keys.joinToString()}.")
         var top = root() ?: return ActionResult(false, "The screen cannot be read right now.")
@@ -431,8 +546,7 @@ class UiController(
         if (hit == null) {
             return ActionResult(false, "No '${move.id}' control found in ${label(packageName)}. Use read_screen and click the right node.")
         }
-        nodes = listOf(hit.node)
-        snapshotPackage = packageName
+        select(hit.node, packageName)
         val result = click(0, long = false, quick = true)
         if (result.ok) AppKnowledge.remember(context, key, move.id, hit.node)
         return result
@@ -468,8 +582,7 @@ class UiController(
             delay(250)
         }
         val hit = best ?: return ActionResult(false, "No video result appeared on YouTube.")
-        nodes = listOf(hit)
-        snapshotPackage = pkg
+        select(hit, pkg)
         val result = click(0, long = false, quick = true)
         return if (result.ok) ActionResult(true, "Playing $query on YouTube.") else result
     }
@@ -510,8 +623,7 @@ class UiController(
                 }
                 .minByOrNull { n -> Rect().also { n.getBoundsInScreen(it) }.top }
             if (playNode != null) {
-                nodes = listOf(playNode)
-                snapshotPackage = pkg
+                select(playNode, pkg)
                 val tapped = click(0, long = false, quick = true)
                 return if (tapped.ok) ActionResult(true, "Playing $query on Spotify (web).") else tapped
             }
@@ -560,7 +672,8 @@ class UiController(
             else -> return ActionResult(false, "direction must be up, down, left or right")
         }
         humanDelay(packageName)
-        return if (s.gesture(path, 300)) afterAction("Swiped $direction.") else ActionResult(false, "Swipe failed.")
+        val before = signature()
+        return if (s.gesture(path, 300)) afterAction("Swiped $direction.", before) else ActionResult(false, "Swipe failed.")
     }
 
     suspend fun scroll(index: Int, forward: Boolean): ActionResult {
@@ -568,7 +681,8 @@ class UiController(
         if (node == null) return problem!!
         humanDelay(snapshotPackage)
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        return if (node.performAction(action)) afterAction("Scrolled.") else ActionResult(false, "It cannot scroll further.")
+        val before = signature()
+        return if (node.performAction(action)) afterAction("Scrolled.", before) else ActionResult(false, "It cannot scroll further.")
     }
 
     suspend fun global(action: Int, done: String): ActionResult {
@@ -638,11 +752,13 @@ class UiController(
     suspend fun sendMessage(app: String, to: String, text: String, fromSavedContact: Boolean = false): ActionResult {
         if (service == null) return ActionResult(false, NOT_ENABLED)
         val started = SystemClock.uptimeMillis()
+        val business = app.contains("business", ignoreCase = true)
+        val app = if (business) "whatsapp" else app
         var (packageName, url) = when (app) {
             "whatsapp" -> {
                 val digits = UiPolicy.whatsAppDigits(to)
                     ?: return ActionResult(false, "For WhatsApp, 'to' must be a phone number from search_contact.")
-                "com.whatsapp" to "https://wa.me/$digits?text=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+                (if (business) "com.whatsapp.w4b" else "com.whatsapp") to "https://wa.me/$digits?text=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
             }
             "telegram", "instagram" -> {
                 val user = to.trim().removePrefix("@")
@@ -688,7 +804,8 @@ class UiController(
             ?: return ActionResult(false, if (web) "Telegram Web did not show a message box. It may need the owner to log in (QR or phone code) first." else "No message box appeared. Use read_screen to see what is there.")
         humanDelay(packageName)
         // The chat can redraw right after it opens, so the first box may already be stale: look again a few times.
-        var typed = setText(box, text)
+        // wa.me already put the text in the box: typing it a second time only costs time.
+        var typed = (box.text?.toString() == text && !box.isShowingHintText) || setText(box, text)
         var tries = 0
         while (!typed && tries < 4) {
             delay(60)

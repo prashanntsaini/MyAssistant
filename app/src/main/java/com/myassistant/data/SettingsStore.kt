@@ -112,7 +112,7 @@ data class Settings(
     val controlAll: Boolean = false,
     val dmCap: Int = 20,
     /** Pace of taps, scrolls and waits while the assistant controls the screen. */
-    val actionSpeed: ActionSpeed = ActionSpeed.NORMAL,
+    val actionSpeed: ActionSpeed = ActionSpeed.RAPID,
     val followCap: Int = 20,
     /** Send to a person saved in Settings > Contacts without the Yes / No question. The daily message cap still applies. */
     val fastSend: Boolean = false,
@@ -201,7 +201,10 @@ data class Settings(
 }
 
 /** Realtime (Gemini Live API) model. Editable in Settings > Live, because Google renames these. */
-const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+const val DEFAULT_LIVE_MODEL = "gemini-3.8-live"
+
+/** Older realtime models. A phone that saved one of these moves to the current default. */
+private val OLD_LIVE_MODELS = setOf("gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview")
 
 /** Voices the Live API offers. */
 val LIVE_VOICES = listOf("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
@@ -329,7 +332,7 @@ class SettingsStore(private val context: Context) {
             showWords = p[Keys.showWords] ?: d.showWords,
             visualTheme = VisualTheme.entries.firstOrNull { it.name == p[Keys.visualTheme] } ?: d.visualTheme,
             liveDefault = p[Keys.liveDefault] ?: d.liveDefault,
-            liveModel = p[Keys.liveModel] ?: d.liveModel,
+            liveModel = p[Keys.liveModel]?.takeUnless { it in OLD_LIVE_MODELS } ?: d.liveModel,
             liveVoice = p[Keys.liveVoice] ?: d.liveVoice,
             liveScreenShare = p[Keys.liveScreenShare] ?: d.liveScreenShare,
             liveStayInChats = p[Keys.liveStayInChats] ?: d.liveStayInChats,

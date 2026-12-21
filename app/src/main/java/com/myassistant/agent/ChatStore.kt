@@ -18,7 +18,7 @@ class ChatStore(private val file: File) {
     private val items = ArrayList<Item>()
 
     init {
-        runCatching {
+        val loaded = runCatching {
             if (file.exists()) {
                 val array = JSONArray(file.readText())
                 for (i in 0 until array.length()) {
@@ -28,6 +28,8 @@ class ChatStore(private val file: File) {
                 }
             }
         }
+        // A damaged file is kept aside, so the next save cannot wipe the old chats for good.
+        if (loaded.isFailure) runCatching { file.copyTo(File(file.parentFile, file.name + ".bad"), overwrite = true) }
     }
 
     @Synchronized fun all(): List<Item> = items.toList()

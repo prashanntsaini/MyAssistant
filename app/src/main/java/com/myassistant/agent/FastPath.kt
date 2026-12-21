@@ -178,11 +178,34 @@ class FastPath(private val tools: Tools) {
         return null
     }
 
+    private var lastPlay: YtCommand.Play? = null
+
     /** Returns the spoken reply when the rules handled the command, otherwise null. */
     suspend fun tryHandle(raw: String, onAction: (String) -> Unit): String? {
         val text = normalize(raw)
         if (text.isEmpty()) return null
-        YtCommand.parse(text)?.let { cmd ->
+        tools.songAnswer(text)?.let { (song, app) ->
+            val result = tools.execute("play_song", JSONObject().put("song", song).put("app", app))
+            onAction("play_song: ${if (result.ok) "done" else "failed"}")
+            return result.message
+        }
+        // YouTube buttons: tap only an exactly matching control, otherwise say so.
+        com.myassistant.control.AppKnowledge.moveFor(text)?.takeIf { it.startsWith("yt_") || it == "reels" || it.endsWith("_short") }?.let { move ->
+            val opening = move == "yt_shorts" || move == "yt_home" || move == "yt_subscriptions"
+            if (opening) tools.execute("open_app", JSONObject().put("name", "YouTube"))
+            var result = tools.execute("app_action", JSONObject().put("action", move))
+            // The app may still be coming up: look again every 300 ms (up to 3 s) instead of one fixed 1.5 s wait.
+            if (opening) for (attempt in 1..10) {
+                if (result.ok) break
+                kotlinx.coroutines.delay(300)
+                result = tools.execute("app_action", JSONObject().put("action", move))
+            }
+            onAction("app_action $move: ${if (result.ok) "done" else "failed"}")
+            return if (result.ok) com.myassistant.data.Lang.pick("हो गया।", "Done.")
+            else com.myassistant.data.Lang.pick("वो बटन पक्का नहीं मिला, इसलिए कुछ नहीं दबाया।", "I could not find that button for sure, so I tapped nothing.")
+        }
+        (YtCommand.parse(text) ?: lastPlay?.takeIf { YtCommand.isReplay(text) })?.let { cmd ->
+            lastPlay = cmd
             val result = tools.execute("play_song", JSONObject().put("song", cmd.song).put("app", cmd.app))
             onAction("play_song: ${if (result.ok) "done" else "failed"}")
             if (!result.ok) return result.message
@@ -190,8 +213,8 @@ class FastPath(private val tools: Tools) {
             if (!cmd.fullscreen) return playing
             // The video page needs a moment to load before its full screen button exists.
             var full = false
-            for (attempt in 1..3) {
-                kotlinx.coroutines.delay(2000)
+            for (attempt in 1..12) {
+                kotlinx.coroutines.delay(500)
                 full = tools.execute("app_action", JSONObject().put("action", "fullscreen")).ok
                 if (full) break
             }
@@ -213,7 +236,9 @@ class FastPath(private val tools: Tools) {
             val result = tools.execute("app_action", JSONObject().put("action", move))
             onAction("app_action $move: ${if (result.ok) "done" else "failed"}")
             // On a miss return null so the AI (which also knows app_action and read_screen) takes over.
-            return if (result.ok) com.myassistant.data.Lang.pick("हो गया।", "Done.") else null
+            // On a miss say so; letting the AI try would mean guessing where the button is.
+            return if (result.ok) com.myassistant.data.Lang.pick("हो गया।", "Done.")
+            else com.myassistant.data.Lang.pick("वो बटन पक्का नहीं मिला।", "I could not find that button for sure.")
         }
         (ytPlay1.matchEntire(text) ?: ytPlay2.matchEntire(text) ?: ytPlay3.matchEntire(text))?.groupValues?.get(1)?.trim()?.let { query ->
             val app = if (text.contains("youtube music")) "youtube music" else "youtube"

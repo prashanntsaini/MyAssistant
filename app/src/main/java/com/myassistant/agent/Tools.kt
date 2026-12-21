@@ -60,6 +60,7 @@ class Tools(
 
     /** What the phone has learned about songs. */
     val music: com.myassistant.device.MusicBrain get() = songs.brain
+    fun songAnswer(reply: String) = songs.answer(reply)
 
     /** The app the last song or video really played in ("spotify", "spotify_web", "youtube", "ytmusic"), or "". */
     val lastPlayedApp: String get() = songs.lastApp
@@ -146,7 +147,7 @@ class Tools(
         .put(tool("end_call", "End the current phone call."))
         .put(tool("answer_call", "Answer the ringing phone call."))
         .put(tool("speaker_on", "Try to switch the current call to loudspeaker."))
-        .put(tool("send_message", "Send a chat message. The app opens the chat, types, asks the owner to confirm and taps Send.",
+        .put(tool("send_message", "Send a chat message (for WhatsApp Business set app to whatsapp business). The app opens the chat, types, asks the owner to confirm and taps Send.",
             Param("app", "string", "whatsapp, telegram or instagram"),
             Param("to", "string", "WhatsApp: phone number from search_contact. Others: exact username"),
             Param("text", "string", "Message exactly as it should be sent")))
@@ -161,6 +162,8 @@ class Tools(
             Param("user", "string", "Exact username; for linkedin a person's name also works")))
         .put(tool("read_screen", "List what is visible in the app in front. Node numbers are valid until the screen changes."))
         .put(tool("click", "Tap a node. Returns the new screen.", Param("node", "integer", "Node number i")))
+        .put(tool("tap_text", "Tap the control that shows this exact text or description. Fastest when you know the label; no read_screen needed.",
+            Param("text", "string", "Label on the button or row")))
         .put(tool("long_press", "Long press a node.", Param("node", "integer", "Node number i")))
         .put(tool("type_text", "Replace the text of an editable node.",
             Param("node", "integer", "Node number i"), Param("text", "string", "Text to type")))
@@ -208,7 +211,7 @@ class Tools(
         .put(tool("stopwatch", "Stopwatch: action is start, check or stop.", Param("action", "string", "action")))
         .put(tool("expense_report", "Spending by item this month, compared with last month."))
         .put(tool("backup_data", "Share a copy of lists, expenses, udhaar, dates and diary, only when the owner asks."))
-        .put(tool("play_song", "Play a song or artist right now (it really starts playing). Leave app empty to use what the owner usually uses; set it only when they name Spotify, YouTube or YouTube Music.", Param("song", "string", "song"), Param("app", "string", "spotify, youtube or youtube music", required = false)))
+        .put(tool("play_song", "Play a song or artist right now (it really starts playing). Never guess the app: leave it empty unless they name Spotify, YouTube or YouTube Music.", Param("song", "string", "song"), Param("app", "string", "spotify, youtube or youtube music", required = false)))
         .put(tool("edit_image", "Edit the attached photo. operation: rotate, mirror, square, half_size, black_white, brighter, darker or convert. format: jpg or png.", Param("operation", "string", "operation"), Param("format", "string", "format")))
         .put(tool("remember", "Save a fact or preference the owner asked you to remember, for example a nickname, a favourite or a frequent contact.",
             Param("key", "string", "Short label, for example 'mom number' or 'favourite singer'"),
@@ -350,6 +353,7 @@ class Tools(
             }
             "read_screen" -> ui.readScreen()
             "click" -> ui.click(node(input), long = false)
+            "tap_text" -> withArg(input, "text") { ui.tapText(it) }
             "long_press" -> ui.click(node(input), long = true)
             "type_text" -> withArg(input, "text") { ui.typeText(node(input), it) }
             "press_enter" -> ui.pressEnter(node(input))
@@ -782,8 +786,13 @@ class Tools(
         ui.beginInstall(name)
         val opened = phone.openPlayStoreSearch(name)
         if (!opened.ok) return opened
-        delay(2500)
-        val screen = ui.readScreen()
+        // Read as soon as the results are on screen (checked every 300 ms, at most 3 s) instead of always waiting 2.5 s.
+        var screen = ui.readScreen()
+        for (attempt in 1..10) {
+            if (screen.ok && screen.message.length > 600) break
+            delay(300)
+            screen = ui.readScreen()
+        }
         return ActionResult(
             true,
             "Play Store search for '$name' is open. Next: (1) pick the result whose name and publisher match; skip ads, and ask the owner if unsure. " +

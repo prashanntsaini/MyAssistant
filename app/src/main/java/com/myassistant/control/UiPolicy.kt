@@ -6,7 +6,7 @@ object UiPolicy {
 
     /** Apps where delays and daily caps apply. */
     val socialApps = setOf(
-        "com.whatsapp", "org.telegram.messenger", "com.instagram.android",
+        "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "com.instagram.android",
         "com.snapchat.android", "com.linkedin.android"
     )
     /** For new installs. Spotify is in, so Spotify, Telegram, YouTube and WhatsApp on the web follow their app's switch. Browsers

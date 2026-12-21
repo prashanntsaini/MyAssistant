@@ -15,6 +15,11 @@ object YtCommand {
     private val edge = Regex("^(?:(?:par|pe|pr|aur|and|ka|पर) )+|(?: (?:par|pe|pr|aur|and|ka|पर))+$")
     private val notPlay = word("search|dhundo|dhoondo|structure|layout|kaise|kya|how|what|mat|band|pause|stop|message|msg|whatsapp|bhejo")
 
+    private val replay = Regex("(?:(?:are|bhai) )?(?:phir se|fir se|dobara|wahi|same) (?:(?:wala )?(?:song|gaana|gana) )?(?:play|chalao|bajao|lagao|sunao|chala do|play karo|play kro)(?: bhai)?")
+
+    /** "dobara chalao": the person wants the last song again. */
+    fun isReplay(t: String): Boolean = replay.matches(t.lowercase().trim().trimEnd('.', '!', '?'))
+
     fun parse(t: String): Play? {
         var s = glued.replace(t.lowercase().trim().trimEnd('.', '!', '?', '।'), "$1 ")
         if (!youtube.containsMatchIn(s) || notPlay.containsMatchIn(s)) return null
