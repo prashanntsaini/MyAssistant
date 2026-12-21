@@ -61,6 +61,9 @@ class Tools(
     /** What the phone has learned about songs. */
     val music: com.myassistant.device.MusicBrain get() = songs.brain
 
+    /** The app the last song or video really played in ("spotify", "spotify_web", "youtube", "ytmusic"), or "". */
+    val lastPlayedApp: String get() = songs.lastApp
+
     /** True once a call has been placed, so the reply is not spoken over it. */
     var callStarted = false
 

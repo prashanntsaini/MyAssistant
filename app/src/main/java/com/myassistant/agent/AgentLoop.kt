@@ -248,6 +248,16 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             check the result, and report briefly. For questions, follow the answer style above.
             Show what you are doing in plain words only when it helps, and never claim a result a tool did not confirm.
         """.trimIndent()
+        val screenStructure = """
+            READING SCREENS: read_screen returns the list of elements and also a "screen" part: the kind of screen (chat, chat_list,
+            music_player, video_player, search_results, login, popup, feed, list, form), where the message box is, the last messages of an open chat,
+            unread counts, blockers and the next sensible step. Use that first. "known" lists controls already found (play, pause, next, previous,
+            shuffle, fullscreen, like, skip_ad ...) by node number: click them, then check the screen again. Websites in a browser work the same way:
+            a song can be played on Spotify Web (play_song falls back to it), and a Telegram message goes through Telegram Web when the app is missing.
+            Sites the owner uses:
+            ${com.myassistant.control.WebSites.structureNotes().prependIndent("            ").trimStart()}
+            If a site or app shows login, a QR code, a phone code, a password or a payment, stop and tell the owner; never type or read those out.
+        """.trimIndent()
         val bigJobs = """
             PLACES, MAP AND WEATHER: you know where the owner is. For "paas mein restaurant / school / hospital / medical / ATM / petrol pump",
             call nearby_places at once with place empty (never ask for the city). Add a place name only when the owner names another area.
@@ -276,6 +286,7 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             $style
 
             $chatMode
+            $screenStructure
 
             $bigJobs
 

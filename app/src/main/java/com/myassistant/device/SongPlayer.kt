@@ -27,6 +27,10 @@ class SongPlayer(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val audio get() = context.getSystemService(AudioManager::class.java)
 
+    /** The app the last successful play really used ("spotify", "youtube", "ytmusic", "spotify_web"). Live uses it to say bye after a video. */
+    @Volatile var lastApp: String = ""
+        private set
+
     suspend fun play(song: String, app: String): ActionResult {
         val said = song.trim()
         if (said.isEmpty()) return ActionResult(false, "Which song should I play?")
@@ -42,22 +46,45 @@ class SongPlayer(
                 }
             }
             "ytmusic" -> media.play(plan.query, "youtube music")
-            else -> playSpotify(plan.query)
+            else -> {
+                val r = playSpotify(plan.query)
+                if (r.ok) r else {
+                    // Spotify app missing or stuck: Spotify Web Player in the browser, then YouTube as the last way.
+                    val web = ui.playSpotifyWeb(plan.query)
+                    if (web.ok) { used = "spotify_web"; web }
+                    else {
+                        val yt = ui.playYoutubeVideo(plan.query)
+                        if (yt.ok) { used = "youtube"; yt } else r
+                    }
+                }
+            }
         }
         if (result.ok) {
-            brain.record(said, used)
-            scope.launch { learnTitle(said, used) }
+            lastApp = used
+            // Spotify web is remembered as Spotify: the owner asked for Spotify, the browser was only the way.
+            val remembered = if (used == "spotify_web") "spotify" else used
+            brain.record(said, remembered)
+            if (used != "spotify_web") scope.launch { learnTitle(said, remembered) }
         }
         return result
     }
 
+    /**
+     * Starts the song and does not give up while the app is still waking up: wait for sound, press Play a few times,
+     * then check again. Spotify sometimes opens on the song but stays paused, or shows a banner first.
+     */
     private suspend fun playSpotify(query: String): ActionResult {
         val r = media.play(query, "spotify")
         if (!r.ok) return r
-        if (waitForSound(2600)) return r
-        // Spotify opened but nothing is playing yet: press its play button.
-        val tap = ui.appAction("play")
-        return if (tap.ok) ActionResult(true, "Playing $query.") else r
+        if (waitForSound(3200)) return r
+        for (attempt in 0 until 3) {
+            // Spotify opened but nothing is playing yet: press its play button, then listen again.
+            val tap = ui.appAction("play")
+            if (waitForSound(if (tap.ok) 2200 else 1200)) return ActionResult(true, "Playing $query.")
+            if (!tap.ok) delay(700)
+        }
+        return if (audio?.isMusicActive == true) ActionResult(true, "Playing $query.")
+        else ActionResult(false, "Spotify opened but the song did not start.")
     }
 
     private suspend fun waitForSound(ms: Long): Boolean {

@@ -40,6 +40,14 @@ object AppKnowledge {
             not = r("unlike|dislike|liked|comment|likes$|\\d+ likes?")),
         Move("play", listOf("play_pause_button", "play_button", "btn_play", "player_play", "play_pause"),
             r("^(play|resume|चलाएं|चलाओ)$"), not = r("pause|playing|playlist|play next|रोकें")),
+        Move("pause", listOf("pause_button", "btn_pause", "player_pause"),
+            r("^(pause|रोकें|रोको|पॉज़?)( .{1,60})?$"), not = r("^(un|pause menu|play|resume|चलाएं|चलाओ)")),
+        Move("next", listOf("next_button", "btn_next", "skip_next", "player_next"),
+            r("^(next|next track|next song|next video|skip next|अगला)( .{1,40})?$"), not = r("^next (page|step|slide|episode list)")),
+        Move("previous", listOf("previous_button", "btn_prev", "btn_previous", "skip_previous", "player_prev"),
+            r("^(previous|previous track|previous song|prev|पिछला)( .{1,40})?$")),
+        Move("shuffle", listOf("shuffle_button", "btn_shuffle", "shuffle"),
+            r("^(enable |disable )?shuffle( .{1,30})?$|^शफ़?ल$")),
         Move("skip_ad", listOf("skip_ad", "skip_button", "skip_ads"),
             r("^(skip( ads?)?|विज्ञापन छोड़ें|ऐड छोड़ें)$")),
         Move("mute", listOf("mute", "volume_button", "audio_toggle"),
@@ -66,7 +74,15 @@ object AppKnowledge {
         ),
         "com.spotify.music" to mapOf(
             "play" to listOf("play_pause_button", "button_play_and_pause"),
+            "pause" to listOf("play_pause_button", "button_play_and_pause"),
+            "next" to listOf("next_button", "button_next"),
+            "previous" to listOf("previous_button", "button_previous"),
+            "shuffle" to listOf("shuffle_button", "button_shuffle"),
             "search" to listOf("search_tab", "search_field")
+        ),
+        "org.telegram.messenger" to mapOf(
+            "search" to listOf("search_item", "search_button"),
+            "close" to listOf("close_button")
         ),
         "com.instagram.android" to mapOf(
             "like" to listOf("row_feed_button_like", "like_button"),
@@ -105,11 +121,25 @@ object AppKnowledge {
     private fun labelOf(node: AccessibilityNodeInfo) =
         (node.contentDescription?.toString() ?: node.text?.toString()).orEmpty().trim()
 
-    /** Scores one node for a move. 0 means no match. */
+    /**
+     * The key knowledge is stored under: the package name for an app, or "web:spotify" / "web:telegram" ... when a browser
+     * is in front and the page address belongs to a site the assistant knows (see [WebSites]).
+     */
+    fun keyFor(packageName: String, url: String?): String {
+        if (!WebSites.isBrowser(packageName)) return packageName
+        val site = WebSites.siteOf(url) ?: return packageName
+        return "web:" + site.key
+    }
+
+    /** Scores one node for a move. 0 means no match. [packageName] may also be a "web:<site>" key from [keyFor]. */
     fun score(move: Move, packageName: String, node: AccessibilityNodeInfo, learned: String?): Pair<Int, String> {
         val id = idTail(node)
         val label = labelOf(node)
         if (move.not != null && label.isNotEmpty() && move.not.containsMatchIn(label)) return 0 to ""
+        if (packageName.startsWith("web:") && label.isNotEmpty() && label.length <= 90) {
+            val rx = WebSites.label(packageName.removePrefix("web:"), move.id)
+            if (rx != null && rx.containsMatchIn(label)) return 85 to "site label"
+        }
         if (id.isNotEmpty()) {
             if (learned != null && id == learned) return 100 to "learned"
             if (perApp[packageName]?.get(move.id)?.any { id.contains(it) } == true) return 90 to "app id"

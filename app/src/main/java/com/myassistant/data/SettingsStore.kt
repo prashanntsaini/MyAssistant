@@ -156,6 +156,10 @@ data class Settings(
     val liveVoice: String = "Puck",
     /** Send a small picture of the screen to the assistant about once a second while live (off until the owner turns it on). */
     val liveScreenShare: Boolean = true,
+    /** Live stays on (longer quiet time, keeps listening) while WhatsApp, Telegram or Instagram is in front. */
+    val liveStayInChats: Boolean = true,
+    /** Live says a short bye and ends by itself once a YouTube video has started, so it does not talk over the video. */
+    val liveByeAfterVideo: Boolean = true,
     /** v20: speed and reply style. */
     val speedMode: SpeedMode = SpeedMode.TURBO,
     val replyLength: ReplyLength = ReplyLength.NORMAL,
@@ -262,6 +266,8 @@ class SettingsStore(private val context: Context) {
         val liveModel = stringPreferencesKey("live_model")
         val liveVoice = stringPreferencesKey("live_voice")
         val liveScreenShare = booleanPreferencesKey("live_screen_share")
+        val liveStayInChats = booleanPreferencesKey("live_stay_in_chats")
+        val liveByeAfterVideo = booleanPreferencesKey("live_bye_after_video")
         val speedMode = stringPreferencesKey("speed_mode")
         val replyLength = stringPreferencesKey("reply_length")
         val replyLanguage = stringPreferencesKey("reply_language")
@@ -326,6 +332,8 @@ class SettingsStore(private val context: Context) {
             liveModel = p[Keys.liveModel] ?: d.liveModel,
             liveVoice = p[Keys.liveVoice] ?: d.liveVoice,
             liveScreenShare = p[Keys.liveScreenShare] ?: d.liveScreenShare,
+            liveStayInChats = p[Keys.liveStayInChats] ?: d.liveStayInChats,
+            liveByeAfterVideo = p[Keys.liveByeAfterVideo] ?: d.liveByeAfterVideo,
             speedMode = SpeedMode.entries.firstOrNull { it.name == p[Keys.speedMode] } ?: d.speedMode,
             replyLength = ReplyLength.entries.firstOrNull { it.name == p[Keys.replyLength] } ?: d.replyLength,
             replyLanguage = ReplyLanguage.entries.firstOrNull { it.name == p[Keys.replyLanguage] } ?: d.replyLanguage,
@@ -390,6 +398,8 @@ class SettingsStore(private val context: Context) {
             p[Keys.liveModel] = s.liveModel.trim().ifEmpty { DEFAULT_LIVE_MODEL }
             p[Keys.liveVoice] = s.liveVoice
             p[Keys.liveScreenShare] = s.liveScreenShare
+            p[Keys.liveStayInChats] = s.liveStayInChats
+            p[Keys.liveByeAfterVideo] = s.liveByeAfterVideo
             p[Keys.speedMode] = s.speedMode.name
             p[Keys.replyLength] = s.replyLength.name
             p[Keys.replyLanguage] = s.replyLanguage.name

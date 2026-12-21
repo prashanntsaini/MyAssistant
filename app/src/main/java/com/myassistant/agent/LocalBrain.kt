@@ -78,7 +78,7 @@ class LocalBrain(private val context: Context) {
                 "Chalo phir milte hain, apna khayal rakhna! \ud83d\udc4b",
                 "Bye bye dost! \ud83d\ude0a Jab bhi mann kare, bas awaaz de dena."
             )
-            else -> null
+            else -> BrainKnowledge.answer(t)
         }
     }
 

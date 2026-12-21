@@ -73,7 +73,7 @@ class UiController(
         pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
     }.getOrDefault(packageName)
 
-    private fun blocked(packageName: String): String? = when {
+    private fun blockedApp(packageName: String): String? = when {
         UiPolicy.neverAllowed(packageName, context.packageName) ->
             "Screen control is never allowed in ${label(packageName)}."
         packageName == PLAY_STORE && installTarget != null -> null
@@ -81,6 +81,52 @@ class UiController(
         packageName !in settings.allowedApps ->
             "Screen control is not allowed in ${label(packageName)}. The owner can allow it in Settings."
         else -> null
+    }
+
+    /** Native app of each website the assistant knows. Allowing the app also allows its website in a browser. */
+    private val nativeOfSite = mapOf(
+        "spotify" to "com.spotify.music", "telegram" to "org.telegram.messenger",
+        "youtube" to "com.google.android.youtube", "whatsapp" to "com.whatsapp"
+    )
+
+    /**
+     * Why screen control is refused in [packageName], or null. In a browser the page decides: banking, payment, tax, ID and
+     * account-login pages are never controlled; Spotify, Telegram, YouTube and WhatsApp on the web follow the same switch as
+     * their apps (or the browser's own switch); any other page follows the browser's switch.
+     * [urlHint] is the address about to be opened, when the page is not in front yet.
+     */
+    private fun blocked(packageName: String, urlHint: String? = null): String? {
+        if (!WebSites.isBrowser(packageName)) return blockedApp(packageName)
+        val url = urlHint ?: root()?.takeIf { it.packageName?.toString() == packageName }?.let { urlOf(it) }
+        if (WebSites.isSensitiveUrl(url)) {
+            return "This page looks like banking, payment, tax or an account login. It is never read or controlled."
+        }
+        val site = WebSites.siteOf(url)
+        if (site != null && !UiPolicy.neverAllowed(packageName, context.packageName)) {
+            val ok = settings.controlAll || packageName in settings.allowedApps || nativeOfSite[site.key] in settings.allowedApps
+            return if (ok) null else "Screen control is not allowed for ${site.name}. The owner can allow ${label(nativeOfSite[site.key] ?: packageName)} or ${label(packageName)} in Settings."
+        }
+        return blockedApp(packageName)
+    }
+
+    /** The page address shown in a browser's address bar, or null when it cannot be read. */
+    private fun urlOf(top: AccessibilityNodeInfo): String? {
+        var found: String? = null
+        walk(top) { n ->
+            if (found == null && n.viewIdResourceName?.substringAfterLast('/') in WebSites.urlBarIds) {
+                found = n.text?.toString()?.takeIf { it.isNotBlank() }
+            }
+        }
+        return found
+    }
+
+    /** The phone's default browser (or the first known one that is installed), or null. */
+    fun browserPackage(): String? {
+        val pm = context.packageManager
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val default = runCatching { pm.resolveActivity(probe, 0)?.activityInfo?.packageName }.getOrNull()
+        if (default != null && WebSites.isBrowser(default)) return default
+        return WebSites.browserPackages.firstOrNull { runCatching { pm.getPackageInfo(it, 0) }.isSuccess }
     }
 
     private fun root(): AccessibilityNodeInfo? = service?.rootInActiveWindow
@@ -123,10 +169,28 @@ class UiController(
             item.put("at", "${bounds.centerX()},${bounds.centerY()}")
             array.put(item)
         }
-        val out = JSONObject().put("app", label(packageName)).put("nodes", array)
+        val url = if (WebSites.isBrowser(packageName)) urlOf(root) else null
+        val key = AppKnowledge.keyFor(packageName, url)
+        val out = JSONObject().put("app", WebSites.siteOf(url)?.takeIf { key.startsWith("web:") }?.name ?: label(packageName)).put("nodes", array)
         // Controls the assistant already knows for this app, by node number: tap these, do not guess.
-        val known = AppKnowledge.hints(packageName, useful)
+        val known = AppKnowledge.hints(key, useful)
         if (known.isNotEmpty()) out.put("known", JSONObject(known as Map<*, *>))
+        // The structure of the screen: what kind of screen, its parts, the chat so far, and the sensible next step.
+        runCatching {
+            val snaps = useful.mapIndexed { i, n ->
+                val b = Rect().also { n.getBoundsInScreen(it) }
+                ScreenBrain.Snap(
+                    index = i,
+                    text = if (n.isPassword) "" else UiPolicy.redact(n.text?.toString().orEmpty()).take(160),
+                    desc = UiPolicy.redact(n.contentDescription?.toString().orEmpty()).take(160),
+                    id = n.viewIdResourceName?.substringAfterLast('/').orEmpty(),
+                    clickable = n.isClickable, editable = n.isEditable, scrollable = n.isScrollable, password = n.isPassword,
+                    top = b.top, bottom = b.bottom, left = b.left, right = b.right
+                )
+            }
+            val reading = ScreenBrain.analyze(packageName, snaps, context.resources.displayMetrics.heightPixels, known, url)
+            out.put("screen", JSONObject(reading.toMap()))
+        }
         return ActionResult(true, out.toString())
     }
 
@@ -350,8 +414,9 @@ class UiController(
         val packageName = top.packageName?.toString().orEmpty()
         blocked(packageName)?.let { return ActionResult(false, it) }
         service?.showOverlay("Mevora is using the phone: ${label(packageName)}")
-        val learned = AppKnowledge.learned(context, packageName, move.id)
-        var hit = AppKnowledge.find(move.id, packageName, visibleNodes(top), learned)
+        val key = AppKnowledge.keyFor(packageName, if (WebSites.isBrowser(packageName)) urlOf(top) else null)
+        val learned = AppKnowledge.learned(context, key, move.id)
+        var hit = AppKnowledge.find(move.id, key, visibleNodes(top), learned)
         if (hit == null && move.wakeControls) {
             // Video controls hide themselves. One tap on the player shows them, then look again.
             val w = context.resources.displayMetrics.widthPixels.toFloat()
@@ -361,7 +426,7 @@ class UiController(
             pause(450)
             top = root() ?: return ActionResult(false, "The screen cannot be read right now.")
             if (top.packageName?.toString().orEmpty() != packageName) return ActionResult(false, "The app changed. Try again.")
-            hit = AppKnowledge.find(move.id, packageName, visibleNodes(top), learned)
+            hit = AppKnowledge.find(move.id, key, visibleNodes(top), learned)
         }
         if (hit == null) {
             return ActionResult(false, "No '${move.id}' control found in ${label(packageName)}. Use read_screen and click the right node.")
@@ -369,7 +434,7 @@ class UiController(
         nodes = listOf(hit.node)
         snapshotPackage = packageName
         val result = click(0, long = false, quick = true)
-        if (result.ok) AppKnowledge.remember(context, packageName, move.id, hit.node)
+        if (result.ok) AppKnowledge.remember(context, key, move.id, hit.node)
         return result
     }
 
@@ -407,6 +472,62 @@ class UiController(
         snapshotPackage = pkg
         val result = click(0, long = false, quick = true)
         return if (result.ok) ActionResult(true, "Playing $query on YouTube.") else result
+    }
+
+    /**
+     * Spotify Web Player in the phone's browser, for when the Spotify app is missing or will not start: opens the search page,
+     * dismisses "Get the app" banners, and taps the first Play (the Top result). Never logs in: if Spotify asks for a login
+     * the owner is told. Banking-style pages are refused by [blocked].
+     */
+    suspend fun playSpotifyWeb(query: String): ActionResult {
+        if (service == null) return ActionResult(false, NOT_ENABLED)
+        val pkg = browserPackage() ?: return ActionResult(false, "No browser was found on this phone.")
+        val url = WebSites.spotifySearchUrl(query)
+        blocked(pkg, url)?.let { return ActionResult(false, it) }
+        val opened = phone.start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg), "Opened.")
+        if (!opened.ok) return opened
+        service?.showOverlay("Mevora is using the phone: Spotify on the web")
+        val site = WebSites.spotify
+        val screenH = context.resources.displayMetrics.heightPixels
+        var withoutPlay = 0
+        var loginSeen = false
+        for (attempt in 0 until 70) {
+            val top = root()
+            if (top == null || top.packageName?.toString() != pkg) { delay(250); continue }
+            val shown = urlOf(top)
+            if (shown != null && WebSites.siteOf(shown)?.key != "spotify") { delay(250); continue }
+            val visible = visibleNodes(top)
+            fun labelOf(n: AccessibilityNodeInfo) = (n.contentDescription ?: n.text)?.toString()?.trim().orEmpty()
+            // A banner ("Get the app", cookies) is in the way: dismiss it with its own safe button, then look again.
+            val banner = visible.firstOrNull { n ->
+                val l = labelOf(n); l.isNotEmpty() && l.length <= 30 && site.dismiss.containsMatchIn(l) && (n.isClickable || clickableAncestor(n, false) != null)
+            }
+            val playNode = visible
+                .filter { n ->
+                    val l = labelOf(n)
+                    l.isNotEmpty() && site.labels.getValue("play").containsMatchIn(l) &&
+                        !Regex("(?i)^play (on|queue)\\b").containsMatchIn(l) && Rect().also { n.getBoundsInScreen(it) }.top > screenH * 0.12
+                }
+                .minByOrNull { n -> Rect().also { n.getBoundsInScreen(it) }.top }
+            if (playNode != null) {
+                nodes = listOf(playNode)
+                snapshotPackage = pkg
+                val tapped = click(0, long = false, quick = true)
+                return if (tapped.ok) ActionResult(true, "Playing $query on Spotify (web).") else tapped
+            }
+            if (banner != null) {
+                (if (banner.isClickable) banner else clickableAncestor(banner, false))?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                delay(500)
+                continue
+            }
+            if (visible.any { n -> labelOf(n).let { it.isNotEmpty() && site.loginWall.containsMatchIn(it) } }) loginSeen = true
+            withoutPlay++
+            if (loginSeen && withoutPlay >= 14) {
+                return ActionResult(false, "Spotify on the web wants the owner to log in first. Ask the owner to log in once in the browser, then try again.")
+            }
+            delay(300)
+        }
+        return ActionResult(false, "No Play button appeared on Spotify (web). The page may still be loading or needs a login.")
     }
 
     /** Taps the first video or play button visible on the screen. */
@@ -517,7 +638,7 @@ class UiController(
     suspend fun sendMessage(app: String, to: String, text: String, fromSavedContact: Boolean = false): ActionResult {
         if (service == null) return ActionResult(false, NOT_ENABLED)
         val started = SystemClock.uptimeMillis()
-        val (packageName, url) = when (app) {
+        var (packageName, url) = when (app) {
             "whatsapp" -> {
                 val digits = UiPolicy.whatsAppDigits(to)
                     ?: return ActionResult(false, "For WhatsApp, 'to' must be a phone number from search_contact.")
@@ -542,18 +663,36 @@ class UiController(
         if (caps.used(packageName, UiPolicy.Risk.SEND) >= settings.dmCap) {
             return ActionResult(false, "Daily message limit of ${settings.dmCap} reached for $app. Warn the owner.")
         }
-        val opened = openInApp(url, packageName)
+        var opened = openInApp(url, packageName)
+        // The Telegram app is not installed: use Telegram Web in the phone's browser (public usernames only).
+        var web = false
+        if (!opened.ok && app == "telegram") {
+            val webUrl = WebSites.telegramChatUrl(to)
+            val browser = browserPackage()
+            if (webUrl != null && browser != null) {
+                blocked(browser, webUrl)?.let { return ActionResult(false, it) }
+                opened = phone.start(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).setPackage(browser), "Opened.")
+                if (opened.ok) { packageName = browser; web = true }
+            }
+        }
         if (!opened.ok) return opened
-        service?.showOverlay("Mevora is using the phone: opening $app chat")
-        var box = waitFor(packageName) { it.isEditable && !it.isPassword }
-            ?: return ActionResult(false, "No message box appeared. Use read_screen to see what is there.")
+        service?.showOverlay("Mevora is using the phone: opening $app chat" + if (web) " (web)" else "")
+        // In a browser the address bar is also a text box: only the page's own message box counts.
+        val messageBox = Regex("(?i)message|write a|type a|संदेश|मैसेज")
+        val isBox: (AccessibilityNodeInfo) -> Boolean = { n ->
+            n.isEditable && !n.isPassword && (!web || (
+                n.viewIdResourceName?.substringAfterLast('/') !in WebSites.urlBarIds &&
+                    messageBox.containsMatchIn("${n.hintText ?: ""} ${n.contentDescription ?: ""} ${n.text ?: ""}")))
+        }
+        var box = waitFor(packageName, isBox)
+            ?: return ActionResult(false, if (web) "Telegram Web did not show a message box. It may need the owner to log in (QR or phone code) first." else "No message box appeared. Use read_screen to see what is there.")
         humanDelay(packageName)
         // The chat can redraw right after it opens, so the first box may already be stale: look again a few times.
         var typed = setText(box, text)
         var tries = 0
         while (!typed && tries < 4) {
             delay(60)
-            box = waitFor(packageName) { it.isEditable && !it.isPassword } ?: break
+            box = waitFor(packageName, isBox) ?: break
             typed = setText(box, text)
             tries++
         }

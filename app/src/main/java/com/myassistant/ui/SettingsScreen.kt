@@ -767,6 +767,15 @@ private fun LivePage(draft: Settings, onChange: (Settings) -> Unit) {
             "Banking, payment, messages, password and system screens are never sent. Needs Accessibility (Android 11+).",
         draft.liveScreenShare
     ) { onChange(draft.copy(liveScreenShare = it)) }
+    SwitchRow(
+        "Stay live in chats", "While WhatsApp, Telegram or Instagram is in front, Live keeps listening for much longer (10 minutes of quiet instead of 90 seconds), " +
+            "so you can message, read replies and go on without starting again. It still ends when you say bye.",
+        draft.liveStayInChats
+    ) { onChange(draft.copy(liveStayInChats = it)) }
+    SwitchRow(
+        "Say bye after a YouTube video starts", "When a YouTube video begins playing, Live says a short goodbye and ends, so it does not talk over the video.",
+        draft.liveByeAfterVideo
+    ) { onChange(draft.copy(liveByeAfterVideo = it)) }
     Label("Voice")
     LIVE_VOICES.chunked(4).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
