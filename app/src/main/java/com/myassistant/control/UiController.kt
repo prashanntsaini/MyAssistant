@@ -552,39 +552,227 @@ class UiController(
         return result
     }
 
+    // ------------------------------------------------------------------ YouTube: pick the right video
+
+    private class YtCard(val node: AccessibilityNodeInfo, val desc: String, val rect: Rect, val index: Int)
+
+    /** Words that say nothing about WHICH video it is. */
+    private val ytNoise = setOf(
+        "song", "songs", "video", "videos", "full", "official", "lyrics", "lyrical", "audio", "hd", "new", "latest", "gaana",
+        "gana", "ka", "ki", "ke", "ko", "the", "of", "by", "play", "youtube", "on", "par", "pe", "wala", "wali", "mp3", "version"
+    )
+
+    /** Versions a person rarely means unless they say so. */
+    private val ytSideVersions = setOf("remix", "reaction", "cover", "slowed", "reverb", "karaoke", "status", "shorts", "mashup", "parody", "tutorial")
+
+    private fun ytWords(text: String): List<String> =
+        text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().split(' ').filter { it.length >= 2 }
+
+    private fun ytWanted(query: String): List<String> {
+        val all = ytWords(query)
+        return all.filter { it !in ytNoise }.ifEmpty { all }
+    }
+
+    /** How many of the wanted words the card's title/channel text contains (small spelling endings are allowed). */
+    private fun ytMatches(wanted: List<String>, desc: String): Int {
+        val have = ytWords(desc)
+        return wanted.count { w -> have.any { it == w || (w.length >= 4 && (it.startsWith(w) || w.startsWith(it) && it.length >= 4)) } }
+    }
+
+    private val ytAdWords = Regex("(?i)\\b(sponsored|promoted)\\b|(^|\\s)ad\\s*[·•:|-]|^ad$|^ad\\s|विज्ञापन|visit advertiser|\\bshorts?\\b")
+
+    /** True when this result card, or the row around it, is an ad or a Short. */
+    private fun ytIsAd(node: AccessibilityNodeInfo, desc: String): Boolean {
+        if (ytAdWords.containsMatchIn(desc)) return true
+        var parent = node.parent
+        val own = Rect().also { node.getBoundsInScreen(it) }
+        repeat(3) {
+            val p = parent ?: return false
+            val r = Rect().also { p.getBoundsInScreen(it) }
+            // Stop once the parent is more than one card tall: it holds other results too.
+            if (r.height() > own.height() * 1.8f + 40) return false
+            var hit = false
+            walk(p) { n ->
+                if (!hit && n !== node) {
+                    val t = "${n.text ?: ""} ${n.contentDescription ?: ""}"
+                    if (t.length < 80 && ytAdWords.containsMatchIn(t.trim())) hit = true
+                }
+            }
+            if (hit) return true
+            parent = p.parent
+        }
+        return false
+    }
+
+    private fun ytCards(top: AccessibilityNodeInfo): List<YtCard> {
+        val h = context.resources.displayMetrics.heightPixels
+        val playLabel = Regex("(?i)(play video|वीडियो चलाएं|वीडियो चलाएँ)")
+        val out = mutableListOf<YtCard>()
+        for (node in visibleNodes(top)) {
+            val d = node.contentDescription?.toString().orEmpty()
+            if (d.isEmpty() || !playLabel.containsMatchIn(d)) continue
+            val r = Rect().also { node.getBoundsInScreen(it) }
+            // Fully on screen, below the search bar, and not hidden under the mini player at the bottom.
+            if (r.height() < 40 || r.top < h * 0.10f || r.bottom > h * 0.97f) continue
+            if (ytIsAd(node, d)) continue
+            out.add(YtCard(node, d, r, 0))
+        }
+        out.sortBy { it.rect.top }
+        return out.mapIndexed { i, c -> YtCard(c.node, c.desc, c.rect, i) }
+    }
+
+    private suspend fun ytScroll(forward: Boolean, pkg: String): Boolean {
+        val top = root() ?: return false
+        val before = signature()
+        val box = visibleNodes(top).filter { it.isScrollable }
+            .maxByOrNull { n -> Rect().also { n.getBoundsInScreen(it) }.let { it.width() * it.height() } }
+        var ok = box?.performAction(
+            if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        ) == true
+        if (!ok) {
+            val m = context.resources.displayMetrics
+            val x = m.widthPixels / 2f
+            val low = m.heightPixels * 0.78f
+            val high = m.heightPixels * 0.28f
+            ok = service?.gesture(Path().apply {
+                moveTo(x, if (forward) low else high)
+                lineTo(x, if (forward) high else low)
+            }, 350) == true
+        }
+        if (!ok) return false
+        delay(750)
+        return signature() != before
+    }
+
+    /** Taps a result card. [useGesture] taps the thumbnail by position instead of asking the view to click itself. */
+    private suspend fun ytTap(card: YtCard, useGesture: Boolean): Boolean {
+        val r = Rect().also { card.node.getBoundsInScreen(it) }
+        service?.showTapRing(r.exactCenterX(), r.top + r.height() * 0.3f)
+        if (!useGesture) {
+            val c = clickableAncestor(card.node, false)
+            if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        }
+        val path = Path().apply { moveTo(r.exactCenterX(), r.top + r.height() * 0.3f) }
+        return service?.gesture(path, 60) == true
+    }
+
+    private fun ytStillThere(desc: String, top: Int): Boolean {
+        val now = root() ?: return false
+        return visibleNodes(now).any {
+            it.contentDescription?.toString() == desc && Rect().also { r -> it.getBoundsInScreen(r) }.top in (top - 10)..(top + 10)
+        }
+    }
+
     /**
-     * Searches YouTube for [query] and plays the first real result (not an ad, not a Short).
-     * Opens the search in the YouTube app, waits for the results, and taps the first video.
+     * Searches YouTube for [query] and plays the video that really matches it.
+     * - Reads every result's title and channel and picks the one that contains the words asked for; ads, sponsored results
+     *   and Shorts are never picked, and remixes, covers and reactions only when asked for.
+     * - Scrolls down the results when the right one is not on the first screen.
+     * - A tap that did nothing is repeated the other way (view click, then a tap by position); a tap that opened an ad or
+     *   another app is undone and the next result is tried.
+     * - A video ad in front of the video is skipped as soon as the Skip button appears.
      */
     suspend fun playYoutubeVideo(query: String): ActionResult {
-        if (service == null) return ActionResult(false, NOT_ENABLED)
+        val svc = service ?: return ActionResult(false, NOT_ENABLED)
         val pkg = "com.google.android.youtube"
         blocked(pkg)?.let { return ActionResult(false, it) }
         val url = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query.trim(), "UTF-8")
         val opened = openInApp(url, pkg)
         if (!opened.ok) return opened
         service?.showOverlay("Mevora is using the phone: YouTube")
-        val playLabel = Regex("(?i)(play video|वीडियो चलाएं|वीडियो चलाएँ)")
-        val skip = Regex("(?i)\\b(sponsored|shorts?)\\b|^ad\\b|\\bad ·|विज्ञापन")
-        var best: AccessibilityNodeInfo? = null
-        for (attempt in 0 until 24) {
+        val wanted = ytWanted(query)
+        val need = maxOf(1, Math.ceil(wanted.size * 0.6).toInt())
+        val queryWords = ytWords(query).toSet()
+        val rejected = HashSet<String>()
+        // Everything seen while scrolling: description -> value, so the best one can be found again if nothing matched well.
+        val seen = LinkedHashMap<String, Double>()
+        var scrolls = 0
+        var waits = 0
+        var stuck = 0
+        var wrongTaps = 0
+        var chosen: YtCard? = null
+        while (true) {
             val top = root()
-            if (top != null && top.packageName?.toString() == pkg) {
-                var bestTop = Int.MAX_VALUE
-                for (node in visibleNodes(top)) {
-                    val label = node.contentDescription?.toString().orEmpty()
-                    if (label.isEmpty() || !playLabel.containsMatchIn(label) || skip.containsMatchIn(label)) continue
-                    val r = Rect().also { node.getBoundsInScreen(it) }
-                    if (r.top < bestTop) { bestTop = r.top; best = node }
-                }
-                if (best != null) break
+            if (top == null || top.packageName?.toString() != pkg) {
+                if (++waits > 80) return ActionResult(false, "YouTube did not open.")
+                delay(250); continue
             }
-            delay(250)
+            val cards = ytCards(top).filter { it.desc !in rejected }
+            if (cards.isEmpty()) {
+                if (scrolls == 0 && ++waits <= 60) { svc.skipAdNow(); delay(250); continue }
+                if (scrolls >= 7 || stuck >= 2) break
+                if (ytScroll(true, pkg)) { scrolls++; stuck = 0 } else stuck++
+                continue
+            }
+            var best: YtCard? = null
+            var bestValue = -1e9
+            var bestMatches = 0
+            for (c in cards) {
+                val m = ytMatches(wanted, c.desc)
+                val bad = ytWords(c.desc).count { it in ytSideVersions && it !in queryWords }
+                val value = m * 10.0 - bad * 4.0 - (scrolls * 6 + c.index) * 0.5
+                seen.merge(c.desc, value) { a, b -> maxOf(a, b) }
+                if (value > bestValue) { bestValue = value; best = c; bestMatches = m }
+            }
+            if (best != null && bestMatches >= need) { chosen = best; break }
+            // Not here: the results list is probably still filling in, or the right video is further down.
+            if (scrolls == 0 && waits < 6) { waits++; delay(350); continue }
+            if (scrolls >= 7 || stuck >= 2) break
+            if (ytScroll(true, pkg)) { scrolls++; stuck = 0 } else stuck++
         }
-        val hit = best ?: return ActionResult(false, "No video result appeared on YouTube.")
-        select(hit, pkg)
-        val result = click(0, long = false, quick = true)
-        return if (result.ok) ActionResult(true, "Playing $query on YouTube.") else result
+        if (chosen == null) {
+            // Nothing matched well. Go back up and take the best result seen (the first normal result when nothing matched at all).
+            val target = seen.entries.maxByOrNull { it.value }?.key
+                ?: return ActionResult(false, "No video result appeared on YouTube.")
+            var back = 0
+            while (back <= scrolls + 2) {
+                val top = root()
+                val card = top?.takeIf { it.packageName?.toString() == pkg }?.let { t -> ytCards(t).firstOrNull { it.desc == target } }
+                if (card != null) { chosen = card; break }
+                ytScroll(false, pkg)
+                back++
+            }
+        }
+        var card = chosen ?: return ActionResult(false, "I could not find the video again on the results screen.")
+        var attempt = 0
+        while (attempt < 5) {
+            val tapTop = card.rect.top
+            if (!ytTap(card, useGesture = attempt % 2 == 1)) { attempt++; delay(300); continue }
+            delay(1000)
+            val now = root()
+            val front = now?.packageName?.toString().orEmpty()
+            if (now != null && front != pkg) {
+                // An ad opened a website or the Play Store. Undo it and take the next result.
+                svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(900)
+                rejected.add(card.desc)
+                if (++wrongTaps >= 3) return ActionResult(false, "A result opened outside YouTube. I stopped.")
+                val next = root()?.let { t -> ytCards(t).firstOrNull { it.desc !in rejected } }
+                    ?: return ActionResult(false, "No other video result was found.")
+                card = next
+                attempt = 0
+                continue
+            }
+            if (!ytStillThere(card.desc, tapTop)) break // the results screen is gone: the video page is open
+            attempt++
+            delay(300)
+        }
+        if (attempt >= 5) return ActionResult(false, "The video did not open after several taps.")
+        skipAdsAfterStart(svc)
+        return ActionResult(true, "Playing ${card.desc.substringBefore(" - ").ifBlank { query }} on YouTube.")
+    }
+
+    /** After a video starts: skip any ad before it, for as long as one keeps showing up (up to about 10 seconds). */
+    private suspend fun skipAdsAfterStart(svc: AssistantAccessibilityService) {
+        val start = SystemClock.uptimeMillis()
+        var lastAdSeen = 0L
+        while (SystemClock.uptimeMillis() - start < 10_000) {
+            if (svc.skipAdNow()) lastAdSeen = SystemClock.uptimeMillis()
+            else if (svc.adOnScreen()) lastAdSeen = SystemClock.uptimeMillis()
+            val quietFor = SystemClock.uptimeMillis() - maxOf(lastAdSeen, start)
+            if (SystemClock.uptimeMillis() - start > 2_500 && quietFor > 1_800) return
+            delay(350)
+        }
     }
 
     /**

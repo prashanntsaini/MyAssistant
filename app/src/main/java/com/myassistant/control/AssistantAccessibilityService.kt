@@ -30,12 +30,15 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import com.myassistant.App
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 class AssistantAccessibilityService : AccessibilityService() {
     companion object {
+        const val YOUTUBE = "com.google.android.youtube"
+
         var instance: AssistantAccessibilityService? = null
             private set
     }
@@ -304,6 +307,80 @@ class AssistantAccessibilityService : AccessibilityService() {
         ) {
             lastPackage = name
         }
+        // YouTube: skip video ads by itself, without being asked. Only the YouTube app, only while Mevora is on.
+        if (name == YOUTUBE && (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) && app.latestSettings.enabled
+        ) {
+            scheduleAdCheck()
+        }
+    }
+
+    // ------------------------------------------------------------------ YouTube ads
+
+    private var adCheckQueued = false
+    private var lastAdCheck = 0L
+    private var lastAdSkip = 0L
+    private val adCheck = Runnable {
+        adCheckQueued = false
+        lastAdCheck = android.os.SystemClock.uptimeMillis()
+        runCatching { skipAdNow() }
+    }
+
+    /** Looks for the Skip button at most about three times a second, however often YouTube redraws. */
+    private fun scheduleAdCheck() {
+        if (adCheckQueued) return
+        adCheckQueued = true
+        val wait = (300L - (android.os.SystemClock.uptimeMillis() - lastAdCheck)).coerceAtLeast(40L)
+        handler.postDelayed(adCheck, wait)
+    }
+
+    private val skipLabel = Regex("(?i)^\\s*skip( ads?)?\\s*$|विज्ञापन छोड़ें|ऐड छोड़ें|^\\s*छोड़ें\\s*$")
+    private val adLabel = Regex("(?i)^ad\\s*[·•:|]|^ad \\d+ of \\d+|\\bad will end\\b|\\bvisit advertiser\\b|विज्ञापन")
+
+    private fun labelOf(n: AccessibilityNodeInfo): String =
+        (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()).orEmpty()
+
+    /** The visible Skip button of a YouTube video ad, or null. */
+    private fun findSkip(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        for (id in listOf("skip_ad_button", "skip_button", "ad_skip_button")) {
+            root.findAccessibilityNodeInfosByViewId("$YOUTUBE:id/$id")?.firstOrNull { it.isVisibleToUser }?.let { return it }
+        }
+        for (word in listOf("Skip", "छोड़ें")) {
+            root.findAccessibilityNodeInfosByText(word)?.firstOrNull { it.isVisibleToUser && skipLabel.containsMatchIn(labelOf(it)) }
+                ?.let { return it }
+        }
+        return null
+    }
+
+    /** True while a video ad (not a normal video) is on screen. */
+    fun adOnScreen(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != YOUTUBE) return false
+        if (findSkip(root) != null) return true
+        return root.findAccessibilityNodeInfosByText("Ad")?.any { it.isVisibleToUser && adLabel.containsMatchIn(labelOf(it)) } == true
+    }
+
+    /** Taps the Skip button of a YouTube ad if there is one on screen now. True when it was tapped. */
+    fun skipAdNow(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastAdSkip < 1_200) return false
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != YOUTUBE) return false
+        val skip = findSkip(root) ?: return false
+        var target: AccessibilityNodeInfo? = skip
+        var hops = 0
+        while (target != null && !target.isClickable && hops < 4) { target = target.parent; hops++ }
+        var done = target?.isClickable == true && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!done) {
+            val r = android.graphics.Rect().also { skip.getBoundsInScreen(it) }
+            val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
+            dispatchGesture(
+                GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 50)).build(), null, null
+            )
+            done = true
+        }
+        lastAdSkip = now
+        return done
     }
 
     override fun onInterrupt() {}

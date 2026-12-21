@@ -156,6 +156,15 @@ class WakeService : Service() {
         }
         if (watcher == null) {
             scope.launch {
+                VoskModel.state.collect { m ->
+                    if (VoskModel.isReady(this@WakeService)) return@collect
+                    when {
+                        m.progress >= 0 -> setStatus("Downloading wake word model… ${m.progress}%")
+                        m.error.isNotBlank() -> setStatus("Wake word download failed: ${m.error.take(80)}. Check your internet and open Settings > Wake word to retry. The \"Speak\" button still works.")
+                    }
+                }
+            }
+            scope.launch {
                 app.settings.settings.collect {
                     masterOn = it.enabled
                     if (assistantName != it.assistantName) {
@@ -261,8 +270,11 @@ class WakeService : Service() {
             when {
                 !hasPermission(Manifest.permission.RECORD_AUDIO) ->
                     setStatus("Microphone permission is needed. Allow it in Setup.")
-                offline && !VoskModel.isReady(this@WakeService) ->
-                    setStatus("Download the offline wake word model: Settings > Wake word. The \"Speak\" button still works.")
+                offline && !VoskModel.isReady(this@WakeService) -> {
+                    // No manual step: fetch the small offline model by itself so listening starts without any setup.
+                    setStatus("Getting the wake word ready (one-time download)…")
+                    VoskModel.download(this@WakeService)
+                }
                 !offline && key.isBlank() ->
                     setStatus("Wake word is off: add a Picovoice key in Settings. The \"Speak\" button still works.")
                 else -> try {
@@ -307,6 +319,8 @@ class WakeService : Service() {
         lastWake = now
         if (!masterOn) return
         if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        // Let go of the microphone right now, so the command that starts next can record from its very first word.
+        main.post { setPausedInternal(true) }
         main.post {
             runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70).startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
             // The glow goes up first. Android 15 only lets an app with "Display over other apps" open its screen
@@ -323,7 +337,11 @@ class WakeService : Service() {
                 }
             }, 150)
             // If Android refused to open the app, do not leave a glow on screen that nobody is listening to.
-            main.postDelayed({ if (!app.taskActive) app.visual.reset() }, 5_000)
+            main.postDelayed({
+                if (!app.taskActive) app.visual.reset()
+                // Listening for the wake word resumes unless the app or a command now really has the microphone.
+                setPausedInternal(app.isInForeground || app.taskActive)
+            }, 5_000)
         }
     }
 

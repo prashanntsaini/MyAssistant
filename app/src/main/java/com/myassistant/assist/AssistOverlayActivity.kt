@@ -65,8 +65,8 @@ class AssistOverlayActivity : ComponentActivity() {
     }
 
     private fun begin() {
-        // A short pause lets the wake word engine release the microphone first.
-        handler.postDelayed({ assistant.listen() }, 350)
+        // The wake word engine lets go of the microphone the moment it hears the word, so only a tiny pause is needed.
+        handler.postDelayed({ assistant.listen() }, 120)
         if (watching) return
         watching = true
         lifecycleScope.launch {

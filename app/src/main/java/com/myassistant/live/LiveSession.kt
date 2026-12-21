@@ -115,24 +115,26 @@ class LiveSession(
 
     fun start() {
         host.onPhase(LivePhase.CONNECTING)
-        host.onStatusLine("Getting ready…")
+        host.onStatusLine("Listening…")
         host.onHands(false)
         scope.launch {
-            setupMessage = buildSetup()
-            player.start()
-            // Open the connection now, while the microphone is still starting. Audio is held back until the server is ready.
-            connect()
+            // The microphone comes first: it records from this very moment, and what is said while the connection is still
+            // opening is kept (see [early]) and sent as soon as the server is ready. Nothing is lost to "Getting ready".
             // The wake word engine may still be letting go of the microphone: try a few times.
             var micOn = false
-            for (attempt in 0 until 6) {
+            for (attempt in 0 until 10) {
                 micOn = mic.start()
                 if (micOn) break
-                delay(300)
+                delay(120)
             }
             if (!micOn) {
                 finish("Microphone could not start. Is another app using it?")
                 return@launch
             }
+            setupMessage = buildSetup()
+            player.start()
+            // Open the connection while the microphone is already recording.
+            connect()
             launch { meter() }
             launch { screenShare() }
         }
@@ -320,8 +322,32 @@ ${WebSites.structureNotes().prependIndent("              ")}
         return function
     }
 
+    /** Speech recorded before the connection was ready: up to about 8 seconds of 20 ms pieces, oldest dropped first. */
+    private val early = java.util.ArrayDeque<ByteArray>()
+    private val earlyLock = Any()
+
     private fun sendAudio(buffer: ByteArray, length: Int) {
-        if (!ready) return
+        if (!ready) {
+            if (stopped) return
+            synchronized(earlyLock) {
+                early.addLast(buffer.copyOf(length))
+                while (early.size > 400) early.removeFirst()
+            }
+            return
+        }
+        flushEarly()
+        sendChunk(buffer, length)
+    }
+
+    private fun flushEarly() {
+        val pending = synchronized(earlyLock) {
+            if (early.isEmpty()) return
+            ArrayList(early).also { early.clear() }
+        }
+        pending.forEach { sendChunk(it, it.size) }
+    }
+
+    private fun sendChunk(buffer: ByteArray, length: Int) {
         val data = Base64.encodeToString(buffer, 0, length, Base64.NO_WRAP)
         client?.send(
             JSONObject().put(
@@ -354,6 +380,7 @@ ${WebSites.structureNotes().prependIndent("              ")}
         if (stopped) return
         if (message.has("setupComplete")) {
             ready = true
+            flushEarly()
             reconnects = 0
             lastActivity = System.currentTimeMillis()
             host.onStatusLine("")
