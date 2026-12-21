@@ -18,7 +18,7 @@ import java.util.Locale
 internal const val MAX_STEPS = 60
 
 /** Read-only tools that can safely run at the same time when the model asks for several in one step. */
-internal val PARALLEL_SAFE = setOf("web_search", "weather", "world_time", "recall")
+internal val PARALLEL_SAFE = setOf("web_search", "weather", "world_time", "recall", "nearby_places", "where_am_i")
 
 /** Runs one step's tool calls. If every call is read-only they run together (3 searches take as long as 1). */
 internal suspend fun runToolBatch(tools: Tools, calls: List<Pair<String, JSONObject>>): List<ActionResult> = coroutineScope {
@@ -32,8 +32,8 @@ internal suspend fun runToolBatch(tools: Tools, calls: List<Pair<String, JSONObj
 /** Tools that operate other apps. While these run, the assistant stays silent (Skydive style). */
 internal val SCREEN_TOOLS = setOf(
     "read_screen", "click", "long_press", "type_text", "press_enter", "scroll", "swipe", "scroll_screen",
-    "play_screen_video", "back", "home", "wait_for_text", "open_app", "open_url", "youtube_search",
-    "play_song", "media_control", "play_store_install", "wait_until_installed", "open_profile", "send_message"
+    "play_screen_video", "app_action", "back", "home", "wait_for_text", "open_app", "open_url", "youtube_search",
+    "play_song", "media_control", "play_store_install", "wait_until_installed", "open_profile", "send_message", "message_contact"
 )
 
 /** Skydive style: act at once, work silently while operating apps, speak only when needed. */
@@ -248,6 +248,22 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             check the result, and report briefly. For questions, follow the answer style above.
             Show what you are doing in plain words only when it helps, and never claim a result a tool did not confirm.
         """.trimIndent()
+        val bigJobs = """
+            PLACES, MAP AND WEATHER: you know where the owner is. For "paas mein restaurant / school / hospital / medical / ATM / petrol pump",
+            call nearby_places at once with place empty (never ask for the city). Add a place name only when the owner names another area.
+            For weather call the weather tool with place empty for here. To show the owner a map call show_map. When asked to choose between
+            places, list the 3 best (distance, cuisine or hours when known), say which you would pick and why, and mention the Map tab.
+            Weather matters for plans: before suggesting an outing, check the weather and say if rain or heat changes the plan.
+            OpenStreetMap can miss shops; if nearby_places finds little, say so and try web_search once.
+
+            BIG JOBS (planner): when a request has 3 or more parts, or needs research plus actions (plan a trip or a party, find a school and
+            compare fees, prepare for an exam, organise a move), first call task_plan create with 3 to 10 concrete steps. Then do the steps
+            one by one with the tools, tick each with task_plan done and a short note of what you found, and keep going until every step is done.
+            Run independent lookups (nearby_places, weather, web_search) together in the same step. If an open plan is shown at the top of the
+            message, continue it when the owner's words are about that job; start a new plan only for a new job. Ask the owner only for
+            what only they can decide (budget, date, taste), all in one short question. At the end give the result in a few lines and
+            call task_plan clear.
+        """.trimIndent()
         return """
             You are ${s.assistantName}, a personal voice assistant on your owner's Android phone.
             Personality: ${s.personality}.
@@ -260,6 +276,8 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             $style
 
             $chatMode
+
+            $bigJobs
 
             ${ApaarProfile.promptBlock(s.assistantName)}
 
@@ -306,9 +324,9 @@ class AgentLoop(private val client: ClaudeClient, private val tools: Tools, priv
             Be warm and natural like a caring friend: notice the owner's mood and answer with kindness, but never
             claim to be human. Spell every word correctly. You can read attached photos and PDFs, summarise them,
             play songs with play_song, and make basic photo edits with edit_image.
-            SONGS AND VIDEOS: when the owner asks to play a song, call play_song with app "spotify" in that same turn, once.
+            SONGS AND VIDEOS: when the owner asks to play a song, call play_song with the song name in that same turn, once. Leave app empty unless the owner says Spotify, YouTube or YouTube Music: the phone remembers their favourite app and it starts the song by itself.
             Do not ask which app, do not say "sunata hoon" without calling the tool, and do not ask again if a song name was given.
-            When they ask to play a video, call play_screen_video first. After the tool runs, reply with one short line.
+            For fullscreen, like, skip ad, mute, captions, search or close, call app_action first (no read_screen needed). When read_screen returns a "known" list, those node numbers are the right buttons: click them, do not guess. When they ask to play a video, call play_screen_video first. After the tool runs, reply with one short line.
             SPECIAL MODES, started when the owner asks. Ask one question at a time, wait for the answer,
             end that reply with a question mark, and stop when the owner says stop.
             Interview practice: ask for the job, then ask questions and give feedback on each answer.

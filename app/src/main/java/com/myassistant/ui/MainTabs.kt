@@ -51,12 +51,19 @@ fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermission
     val tabs = listOf(
         "Chat" to com.myassistant.R.drawable.ic_nav_chat,
         "Today" to com.myassistant.R.drawable.ic_nav_today,
+        "Map" to com.myassistant.R.drawable.ic_nav_map,
         "Tools" to com.myassistant.R.drawable.ic_nav_tools,
         "Mind" to com.myassistant.R.drawable.ic_nav_mind,
         "Life" to com.myassistant.R.drawable.ic_nav_life
     )
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // The brain can ask for the map ("show map", or a nearby search from voice): bring the Map tab forward.
+    val openRequests by com.myassistant.agent.MapState.openRequests.collectAsState()
+    var seenOpen by remember { mutableIntStateOf(openRequests) }
+    LaunchedEffect(openRequests) {
+        if (openRequests != seenOpen) { seenOpen = openRequests; tab = 2 }
+    }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     BackHandler(enabled = tab != 0 && !drawer.isOpen) { tab = 0 }
     ModalNavigationDrawer(
@@ -78,8 +85,9 @@ fun MainTabs(viewModel: AssistantViewModel, onSettings: () -> Unit, onPermission
                         onMenu = { scope.launch { drawer.open() } }
                     )
                     1 -> Page("Today") { TodayTab { viewModel.submit(it); tab = 0 } }
-                    2 -> Page("Tools") { ToolsTab { viewModel.submit(it); tab = 0 } }
-                    3 -> Page("Mind") { MindTab() }
+                    2 -> MapTab(onPermissions = onPermissions, onAsk = { viewModel.submit(it); tab = 0 })
+                    3 -> Page("Tools") { ToolsTab { viewModel.submit(it); tab = 0 } }
+                    4 -> Page("Mind") { MindTab() }
                     else -> Page("Life") { LifeTab() }
                 }
             }

@@ -112,6 +112,7 @@ private enum class Page(val title: String) {
     FONT("Font style"),
     KEYBOARD("Keyboard"),
     SCREEN("Screen control"),
+    CONTACTS("Contacts"),
     PROXY("Server"),
     PRIVACY("Privacy"),
     ABOUT("About")
@@ -152,6 +153,8 @@ fun SettingsScreen(
             (info.versionName ?: "?") to code
         }.getOrDefault("?" to 0L)
     }
+    remember { com.myassistant.data.ContactBook.init(appContext) }
+    val bookContacts by com.myassistant.data.ContactBook.all.collectAsStateWithLifecycle()
     val initialWakeKey = remember { viewModel.wakeKey() }
     var wakeKey by remember { mutableStateOf(initialWakeKey) }
     var savedWakeKey by remember { mutableStateOf(initialWakeKey) }
@@ -240,6 +243,10 @@ fun SettingsScreen(
                     null, "skills notes macros reminders yaaddasht",
                 ) { onSkills() },
                 SettingItem(
+                    "How you use ${draft.assistantName}", Icons.Default.Person, IosGreen, "Contacts", "People, nicknames, Instagram, WhatsApp, Telegram; import",
+                    "${bookContacts.size}", "contacts people nickname instagram insta whatsapp telegram mobile number import vcf csv message bhejo dost",
+                ) { open(Page.CONTACTS) },
+                SettingItem(
                     "How you use ${draft.assistantName}", Icons.Default.Menu, IosGrey, "Action log", "What was heard, done and said",
                     null, "log history action itihas",
                 ) { onLogs() },
@@ -296,6 +303,7 @@ fun SettingsScreen(
                     Page.FONT -> FontPage()
                     Page.KEYBOARD -> KeyboardPage()
                     Page.SCREEN -> ScreenPage(draft, viewModel) { draft = it }
+                    Page.CONTACTS -> ContactsPage(draft) { draft = it }
                     Page.PROXY -> ProxyPage(draft, proxyToken, { proxyToken = it }) { draft = it }
                     Page.PRIVACY -> PrivacyPage()
                     Page.ABOUT -> AboutPage(viewModel, draft.assistantName, versionName, versionCode)
@@ -399,7 +407,7 @@ private fun MainPage(items: List<SettingItem>, query: String, name: String, vers
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
@@ -420,12 +428,12 @@ private fun SwitchRow(title: String, subtitle: String? = null, checked: Boolean,
 }
 
 @Composable
-private fun Hint(text: String) {
+internal fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
-private fun Label(text: String) {
+internal fun Label(text: String) {
     Text(text, style = MaterialTheme.typography.titleSmall)
 }
 
@@ -663,7 +671,7 @@ private fun VoicePage(draft: Settings, viewModel: AssistantViewModel, onVoice: (
 
 /** One row of choice chips that scrolls sideways on a narrow phone. */
 @Composable
-private fun <T> ChipRow(options: List<T>, selected: (T) -> Boolean, label: (T) -> String, onPick: (T) -> Unit) {
+internal fun <T> ChipRow(options: List<T>, selected: (T) -> Boolean, label: (T) -> String, onPick: (T) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { option ->
             FilterChip(selected = selected(option), onClick = { onPick(option) }, label = { Text(label(option)) })
@@ -895,15 +903,8 @@ private fun ScreenPage(draft: Settings, viewModel: AssistantViewModel, onChange:
         onChange(draft.copy(controlAll = it))
     }
     Label("Action speed")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ActionSpeed.entries.forEach { speed ->
-            FilterChip(
-                selected = draft.actionSpeed == speed,
-                onClick = { onChange(draft.copy(actionSpeed = speed)) },
-                label = { Text(speed.label) }
-            )
-        }
-    }
+    ChipRow(ActionSpeed.entries, { draft.actionSpeed == it }, { it.label }) { onChange(draft.copy(actionSpeed = it)) }
+    Hint("Rapid is about 4 taps a second: no human-like waits, the screen is checked every 40 ms. Use it for your own commands only.")
     Field("Daily messages per app", draft.dmCap.toString()) {
         onChange(draft.copy(dmCap = it.filter(Char::isDigit).take(3).toIntOrNull() ?: 0))
     }

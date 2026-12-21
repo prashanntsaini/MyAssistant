@@ -34,7 +34,7 @@ class FailoverAgent(
         learn(provider, ms)
     }
 
-    private val harmless = setOf("search_contact", "read_screen", "wait_for_text", "remember", "recall", "web_search", "weather", "show_list", "expense_summary", "phone_status", "expense_report", "udhaar_list", "upcoming_dates", "diary_read", "split_bill", "emi_calculator", "days_until", "pick_one")
+    private val harmless = setOf("search_contact", "read_screen", "wait_for_text", "remember", "recall", "web_search", "weather", "nearby_places", "where_am_i", "task_plan", "show_list", "expense_summary", "phone_status", "expense_report", "udhaar_list", "upcoming_dates", "diary_read", "split_bill", "emi_calculator", "days_until", "pick_one")
 
     /** Opens the connection to the server early so the first answer does not wait for it. */
     fun warmUp() = openAi.warmUp()

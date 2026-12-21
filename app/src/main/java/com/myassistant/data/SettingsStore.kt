@@ -23,7 +23,11 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 enum class GlowStyle(val label: String) { BOTTOM_GLOW("Edge + bottom glow"), EDGE_GLOW("Edge glow") }
 
 /** How fast the assistant works the screen. Slower gives you more time to follow along. */
-enum class ActionSpeed(val label: String, val factor: Float) { SLOW("Slow", 1.8f), NORMAL("Normal", 1.0f), FAST("Fast", 0.5f), TURBO("Turbo", 0.3f) }
+enum class ActionSpeed(val label: String, val factor: Float) {
+    SLOW("Slow", 1.8f), NORMAL("Normal", 1.0f), FAST("Fast", 0.5f), TURBO("Turbo", 0.3f),
+    /** About 4 taps a second: no human-like waits, screen checked every 40 ms. For your own commands on your own phone. */
+    RAPID("Rapid", 0.2f)
+}
 
 /**
  * How much the assistant trades depth for speed. Turbo answers at once and searches the web only when the answer
@@ -110,6 +114,8 @@ data class Settings(
     /** Pace of taps, scrolls and waits while the assistant controls the screen. */
     val actionSpeed: ActionSpeed = ActionSpeed.NORMAL,
     val followCap: Int = 20,
+    /** Send to a person saved in Settings > Contacts without the Yes / No question. The daily message cap still applies. */
+    val fastSend: Boolean = false,
     /** Name of an installed text-to-speech voice. Empty means the phone's default for the language. */
     val ttsVoice: String = "",
     val ttsRate: Float = 1.0f,
@@ -227,6 +233,7 @@ class SettingsStore(private val context: Context) {
         val dmCap = intPreferencesKey("dm_cap")
         val actionSpeed = stringPreferencesKey("action_speed")
         val followCap = intPreferencesKey("follow_cap")
+        val fastSend = booleanPreferencesKey("fast_send")
         val ttsVoice = stringPreferencesKey("tts_voice")
         val ttsRate = floatPreferencesKey("tts_rate")
         val ttsPitch = floatPreferencesKey("tts_pitch")
@@ -290,6 +297,7 @@ class SettingsStore(private val context: Context) {
             dmCap = p[Keys.dmCap] ?: d.dmCap,
             actionSpeed = ActionSpeed.entries.firstOrNull { it.name == p[Keys.actionSpeed] } ?: d.actionSpeed,
             followCap = p[Keys.followCap] ?: d.followCap,
+            fastSend = p[Keys.fastSend] ?: d.fastSend,
             ttsVoice = p[Keys.ttsVoice] ?: d.ttsVoice,
             ttsRate = p[Keys.ttsRate] ?: d.ttsRate,
             ttsPitch = p[Keys.ttsPitch] ?: d.ttsPitch,
@@ -353,6 +361,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.dmCap] = s.dmCap
             p[Keys.actionSpeed] = s.actionSpeed.name
             p[Keys.followCap] = s.followCap
+            p[Keys.fastSend] = s.fastSend
             p[Keys.ttsVoice] = s.ttsVoice
             p[Keys.ttsRate] = s.ttsRate
             p[Keys.ttsPitch] = s.ttsPitch

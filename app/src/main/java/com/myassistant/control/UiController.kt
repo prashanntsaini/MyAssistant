@@ -7,11 +7,13 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import com.myassistant.actions.ActionResult
 import com.myassistant.actions.PLAY_STORE
 import com.myassistant.actions.PhoneActions
 import com.myassistant.agent.Confirmer
+import com.myassistant.data.ActionSpeed
 import com.myassistant.data.Settings
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -121,7 +123,11 @@ class UiController(
             item.put("at", "${bounds.centerX()},${bounds.centerY()}")
             array.put(item)
         }
-        return ActionResult(true, JSONObject().put("app", label(packageName)).put("nodes", array).toString())
+        val out = JSONObject().put("app", label(packageName)).put("nodes", array)
+        // Controls the assistant already knows for this app, by node number: tap these, do not guess.
+        val known = AppKnowledge.hints(packageName, useful)
+        if (known.isNotEmpty()) out.put("known", JSONObject(known as Map<*, *>))
+        return ActionResult(true, out.toString())
     }
 
     /** Checks that node [index] still belongs to an allowed app in front. */
@@ -158,7 +164,9 @@ class UiController(
     }
 
     /** Cap and one-per-command checks, then the owner's confirmation. Null means go ahead. */
-    private suspend fun gate(packageName: String, risk: UiPolicy.Risk, hindi: String, english: String): ActionResult? {
+    private suspend fun gate(
+        packageName: String, risk: UiPolicy.Risk, hindi: String, english: String, ask: Boolean = true
+    ): ActionResult? {
         if (risk == UiPolicy.Risk.NONE) return null
         val counted = packageName in UiPolicy.socialApps && (risk == UiPolicy.Risk.SEND || risk == UiPolicy.Risk.FOLLOW)
         if (counted) {
@@ -170,12 +178,14 @@ class UiController(
                 return ActionResult(false, "Daily limit of $cap reached for ${label(packageName)}. Warn the owner and stop.")
             }
         }
-        if (!confirmer.confirm(hindi, english)) {
-            return ActionResult(false, "The owner did not confirm. Do not retry.")
+        if (ask) {
+            if (!confirmer.confirm(hindi, english)) {
+                return ActionResult(false, "The owner did not confirm. Do not retry.")
+            }
+            service?.showOverlay("Mevora is using the phone: ${label(packageName)}")
+            // The stop chip must not become the window we are about to tap.
+            pause(280)
         }
-        service?.showOverlay("Mevora is using the phone: ${label(packageName)}")
-        // The stop chip must not become the window we are about to tap.
-        pause(280)
         return null
     }
 
@@ -189,7 +199,11 @@ class UiController(
     /** Waits, scaled by Settings > Action speed. */
     private suspend fun pause(ms: Long) = delay((ms * settings.actionSpeed.factor).toLong())
 
+    /** Rapid lane (Settings > Screen control > Action speed): no human-like waits, the screen is checked every 40 ms. */
+    private val rapid get() = settings.actionSpeed == ActionSpeed.RAPID
+
     private suspend fun humanDelay(packageName: String) {
+        if (rapid) return
         if (packageName in UiPolicy.socialApps) delay(Random.nextLong(1500, 6000))
     }
 
@@ -199,7 +213,7 @@ class UiController(
         return ActionResult(true, "$done Screen now: ${screen.message}")
     }
 
-    suspend fun click(index: Int, long: Boolean): ActionResult {
+    suspend fun click(index: Int, long: Boolean, quick: Boolean = false): ActionResult {
         val (node, problem) = target(index)
         if (node == null) return problem!!
         val packageName = snapshotPackage
@@ -247,6 +261,10 @@ class UiController(
         }
         if (!ok) return ActionResult(false, "The tap did not work.")
         record(packageName, risk)
+        if (quick) {
+            pause(200)
+            return ActionResult(true, "Tapped.")
+        }
         return afterAction("Tapped.")
     }
 
@@ -317,6 +335,78 @@ class UiController(
             pause(700)
         }
         return ActionResult(true, "Scrolled $direction.")
+    }
+
+    /**
+     * Does a well-known thing ("fullscreen", "like", "skip_ad"...) using what the assistant knows about the app in front.
+     * No screen listing and no AI call: it finds the control by view id or label and taps it. The usual safety checks
+     * (allowed apps, confirmations for send/pay/follow) still apply because the tap goes through [click].
+     */
+    suspend fun appAction(moveId: String): ActionResult {
+        if (service == null) return ActionResult(false, NOT_ENABLED)
+        val move = AppKnowledge.moves[moveId.lowercase().trim()]
+            ?: return ActionResult(false, "Unknown action '$moveId'. Known: ${AppKnowledge.moves.keys.joinToString()}.")
+        var top = root() ?: return ActionResult(false, "The screen cannot be read right now.")
+        val packageName = top.packageName?.toString().orEmpty()
+        blocked(packageName)?.let { return ActionResult(false, it) }
+        service?.showOverlay("Mevora is using the phone: ${label(packageName)}")
+        val learned = AppKnowledge.learned(context, packageName, move.id)
+        var hit = AppKnowledge.find(move.id, packageName, visibleNodes(top), learned)
+        if (hit == null && move.wakeControls) {
+            // Video controls hide themselves. One tap on the player shows them, then look again.
+            val w = context.resources.displayMetrics.widthPixels.toFloat()
+            val h = context.resources.displayMetrics.heightPixels.toFloat()
+            val y = if (w > h) h / 2 else h * 0.25f
+            service?.gesture(Path().apply { moveTo(w / 2, y) }, 50)
+            pause(450)
+            top = root() ?: return ActionResult(false, "The screen cannot be read right now.")
+            if (top.packageName?.toString().orEmpty() != packageName) return ActionResult(false, "The app changed. Try again.")
+            hit = AppKnowledge.find(move.id, packageName, visibleNodes(top), learned)
+        }
+        if (hit == null) {
+            return ActionResult(false, "No '${move.id}' control found in ${label(packageName)}. Use read_screen and click the right node.")
+        }
+        nodes = listOf(hit.node)
+        snapshotPackage = packageName
+        val result = click(0, long = false, quick = true)
+        if (result.ok) AppKnowledge.remember(context, packageName, move.id, hit.node)
+        return result
+    }
+
+    /**
+     * Searches YouTube for [query] and plays the first real result (not an ad, not a Short).
+     * Opens the search in the YouTube app, waits for the results, and taps the first video.
+     */
+    suspend fun playYoutubeVideo(query: String): ActionResult {
+        if (service == null) return ActionResult(false, NOT_ENABLED)
+        val pkg = "com.google.android.youtube"
+        blocked(pkg)?.let { return ActionResult(false, it) }
+        val url = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query.trim(), "UTF-8")
+        val opened = openInApp(url, pkg)
+        if (!opened.ok) return opened
+        service?.showOverlay("Mevora is using the phone: YouTube")
+        val playLabel = Regex("(?i)(play video|वीडियो चलाएं|वीडियो चलाएँ)")
+        val skip = Regex("(?i)\\b(sponsored|shorts?)\\b|^ad\\b|\\bad ·|विज्ञापन")
+        var best: AccessibilityNodeInfo? = null
+        for (attempt in 0 until 24) {
+            val top = root()
+            if (top != null && top.packageName?.toString() == pkg) {
+                var bestTop = Int.MAX_VALUE
+                for (node in visibleNodes(top)) {
+                    val label = node.contentDescription?.toString().orEmpty()
+                    if (label.isEmpty() || !playLabel.containsMatchIn(label) || skip.containsMatchIn(label)) continue
+                    val r = Rect().also { node.getBoundsInScreen(it) }
+                    if (r.top < bestTop) { bestTop = r.top; best = node }
+                }
+                if (best != null) break
+            }
+            delay(250)
+        }
+        val hit = best ?: return ActionResult(false, "No video result appeared on YouTube.")
+        nodes = listOf(hit)
+        snapshotPackage = pkg
+        val result = click(0, long = false, quick = true)
+        return if (result.ok) ActionResult(true, "Playing $query on YouTube.") else result
     }
 
     /** Taps the first video or play button visible on the screen. */
@@ -406,18 +496,27 @@ class UiController(
         return if (service == null) ActionResult(true, "Opened the profile. $NOT_ENABLED") else readScreen()
     }
 
+    /** Looks for a node until it shows up: every 40 ms in the rapid lane, every half second (scaled) otherwise. */
     private suspend fun waitFor(packageName: String, find: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        repeat(20) {
+        val deadline = SystemClock.uptimeMillis() + (10_000 * settings.actionSpeed.factor.coerceAtLeast(1f)).toLong()
+        while (SystemClock.uptimeMillis() < deadline) {
             val root = root()
             if (root?.packageName?.toString() == packageName) visibleNodes(root).firstOrNull(find)?.let { return it }
-            pause(500)
+            if (rapid) delay(40) else pause(500)
         }
         return null
     }
 
-    /** Opens the chat, types, asks the owner, then taps Send. */
-    suspend fun sendMessage(app: String, to: String, text: String): ActionResult {
+    /**
+     * Opens the chat, types, asks the owner, then taps Send.
+     * [fromSavedContact] is true when the person came from Settings > Contacts; with "Send without asking" on,
+     * the Yes / No question is skipped for them. The one-message-per-command rule and the daily cap always apply.
+     * In the rapid lane (Action speed: Rapid) nothing waits longer than 40 ms, so a chat that is already loaded
+     * is typed and sent in well under a second.
+     */
+    suspend fun sendMessage(app: String, to: String, text: String, fromSavedContact: Boolean = false): ActionResult {
         if (service == null) return ActionResult(false, NOT_ENABLED)
+        val started = SystemClock.uptimeMillis()
         val (packageName, url) = when (app) {
             "whatsapp" -> {
                 val digits = UiPolicy.whatsAppDigits(to)
@@ -426,9 +525,15 @@ class UiController(
             }
             "telegram", "instagram" -> {
                 val user = to.trim().removePrefix("@")
-                if (!UiPolicy.isUsername(user)) return ActionResult(false, "Need the exact $app username. Ask the owner.")
-                if (app == "telegram") "org.telegram.messenger" to "tg://resolve?domain=$user"
-                else "com.instagram.android" to "https://ig.me/m/$user"
+                // A Telegram contact saved as a phone number opens by number instead of by username.
+                val phoneOnly = app == "telegram" && user.isNotEmpty() && user.all { it.isDigit() || it in "+ -" }
+                val digits = if (phoneOnly) UiPolicy.whatsAppDigits(user) else null
+                when {
+                    digits != null -> "org.telegram.messenger" to "tg://resolve?phone=$digits"
+                    !UiPolicy.isUsername(user) -> return ActionResult(false, "Need the exact $app username. Ask the owner.")
+                    app == "telegram" -> "org.telegram.messenger" to "tg://resolve?domain=$user"
+                    else -> "com.instagram.android" to "https://ig.me/m/$user"
+                }
             }
             else -> return ActionResult(false, "send_message supports whatsapp, telegram and instagram.")
         }
@@ -440,15 +545,26 @@ class UiController(
         val opened = openInApp(url, packageName)
         if (!opened.ok) return opened
         service?.showOverlay("Mevora is using the phone: opening $app chat")
-        val box = waitFor(packageName) { it.isEditable && !it.isPassword }
+        var box = waitFor(packageName) { it.isEditable && !it.isPassword }
             ?: return ActionResult(false, "No message box appeared. Use read_screen to see what is there.")
         humanDelay(packageName)
-        if (!setText(box, text)) return ActionResult(false, "Could not type the message.")
+        // The chat can redraw right after it opens, so the first box may already be stale: look again a few times.
+        var typed = setText(box, text)
+        var tries = 0
+        while (!typed && tries < 4) {
+            delay(60)
+            box = waitFor(packageName) { it.isEditable && !it.isPassword } ?: break
+            typed = setText(box, text)
+            tries++
+        }
+        if (!typed) return ActionResult(false, "Could not type the message.")
         val who = if (app == "whatsapp") phone.contactName(to) ?: to else to
+        val ask = !(settings.fastSend && fromSavedContact)
         gate(
             packageName, UiPolicy.Risk.SEND,
             "स्क्रीन पर चैट देख लो। $who को $app पर भेज दूँ: $text",
-            "Check the chat on screen. Send to $who on $app: $text"
+            "Check the chat on screen. Send to $who on $app: $text",
+            ask
         )?.let { return it }
         humanDelay(packageName)
         if (root()?.packageName?.toString() != packageName || !box.refresh() || box.text?.toString() != text) {
@@ -457,12 +573,21 @@ class UiController(
         val button = waitFor(packageName) {
             it.isClickable && UiPolicy.classify(labels(it), it.viewIdResourceName.orEmpty()) == UiPolicy.Risk.SEND
         } ?: return ActionResult(false, "Send button not found. The message is typed but not sent.")
+        val tapAt = SystemClock.uptimeMillis()
         if (!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return ActionResult(false, "Send could not be tapped. The message is typed but not sent.")
         }
         record(packageName, UiPolicy.Risk.SEND)
-        pause(1200)
-        val cleared = !box.refresh() || box.isShowingHintText || box.text?.toString() != text
-        return ActionResult(true, if (cleared) "Message sent." else "Tapped Send, but could not verify it left.")
+        // The box empties once the message has left. Check often instead of waiting a fixed 1.2 seconds.
+        val verifyUntil = tapAt + (1500 * settings.actionSpeed.factor.coerceAtLeast(0.5f)).toLong()
+        var cleared = false
+        while (SystemClock.uptimeMillis() < verifyUntil) {
+            cleared = !box.refresh() || box.isShowingHintText || box.text?.toString() != text
+            if (cleared) break
+            delay(if (rapid) 40 else 100)
+        }
+        val seconds = (SystemClock.uptimeMillis() - started) / 1000.0
+        val took = " (%.1f s in total)".format(seconds)
+        return ActionResult(true, if (cleared) "Message sent.$took" else "Tapped Send, but could not verify it left.$took")
     }
 }

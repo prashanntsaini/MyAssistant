@@ -40,6 +40,12 @@ class FastPath(private val tools: Tools) {
     private val upWords = setOf("up", "upar", "oopar", "ऊपर")
     private val onWords = setOf("on", "chalu", "चालू")
 
+    /** "youtube pe Pagal chalao" plays the song (first result) instead of only searching. */
+    private val ytPlay1 = Regex("^youtube\\s+(?:pe|par|me|mein|पर|में)\\s+(.+?)\\s+(?:chalao|chala do|chala de|play karo|play kar do|sunao|baja do|bajao|चलाओ|चला दो)$")
+    private val ytPlay2 = Regex("^(.+?)\\s+youtube\\s+(?:pe|par|पर)\\s+(?:chalao|chala do|chala de|play karo|play kar do|sunao|baja do|bajao)$")
+    private val ytPlay3 = Regex("^play\\s+(.+?)\\s+(?:on|in)\\s+youtube(?: music)?$")
+    private val replaySong = Regex("^(?:(?:wahi|vahi|same|woh|wo) (?:gaana|song|gana)(?: phir se| dobara| again| fir se)?(?: chalao| chala do| play karo| bajao)?|(?:phir se|dobara|fir se) (?:chalao|chala do|bajao)|play (?:that|the same) song again|replay)$")
+    private val favSong = Regex("^(?:(?:mera |my )?(?:favou?rite|pasandida|fav) (?:gaana|song|gana)(?: chalao| chala do| play karo| bajao| sunao)?|kuch bhi (?:chala do|chalao|bajao)|play my favou?rite(?: song)?)$")
     private val yt1 = Regex("^youtube\\s+(?:pe|par|me|mein|पर|में)\\s+(.+?)\\s+(?:search karo|search kar do|dhundo|dhoondo|chalao|sunao|सर्च करो|ढूंढो|चलाओ)$")
     private val yt2 = Regex("^(.+?)\\s+youtube\\s+(?:pe|par|पर)\\s+(?:search karo|search kar do|dhundo|dhoondo|chalao|sunao)$")
     private val yt3 = Regex("^youtube\\s+(?:search|पर सर्च)\\s+(.+)$")
@@ -58,6 +64,15 @@ class FastPath(private val tools: Tools) {
     private val classes = Regex("^(aaj|kal) (?:ki|ka) (?:time ?table|classes)(?: batao| dikhao)?$")
     private val quiz = Regex("^(?:(?:flash ?card )?sawal pucho|quiz me)$")
     private val quizAnswer = Regex("^(?:(?:iska )?jawab batao|show answer)$")
+
+    /** Places, weather and map (Mevora 25): plain sentences run with no AI call. Anything longer goes to the AI. */
+    private val kindWord = "(restaurants?|restro|dhaba|cafes?|schools?|colleges?|hospitals?|clinics?|pharmacy|pharmacies|medical stores?|chemist|atms?|banks?|petrol pumps?|markets?|malls?|hotels?|mandir|temples?|masjid|parks?|police stations?|thana)"
+    private val nearA = Regex("^(?:mere |meri )?(?:paas|pass|aas ?paas|nearby|near me|closest|nearest)(?: ke| ki| ka| mein| me| koi| ek)* $kindWord(?: (?:batao|dikhao|dhundo|dhoondo|search karo|kahan hai|hai kya|hai))?$")
+    private val nearB = Regex("^(?:(?:find|show|search)(?: me)? )?(?:a |an |the )?$kindWord (?:near me|nearby|paas mein|paas me|aas ?paas|kahan hai|dhundo|dhoondo)$")
+    private val weatherHere = Regex("^(?:(?:aaj )?(?:ka |ki )?(?:mausam|mosam|weather)(?: kaisa hai| kaisa rahega| kya hai| batao| kaisa| today| aaj| abhi)?|how(?:'s| is) the weather(?: today| now)?|what(?:'s| is) the weather(?: today| like)?)$")
+    private val weatherPlace = Regex("^(?:(.+?) (?:ka|ki|me|mein) (?:mausam|mosam|weather)(?: kaisa hai| kaisa rahega| batao)?|weather (?:in|of|at) (.+))$")
+    private val mapOpen = Regex("^(?:(?:map|naksha) (?:kholo|dikhao|khol do|open karo)|(?:open|show)(?: me)?(?: the| my)? map)$")
+    private val whereAmI = Regex("^(?:where am i|(?:main|mai) kahan hoon?|mera location(?: batao)?|meri location(?: batao)?|my location)$")
 
     private val today = Regex("^(?:aaj ka haal(?: batao| sunao)?|today summary)$")
     private val help = Regex("^(?:tum kya (?:kya )?kar sakte ho|what can you do)$")
@@ -139,6 +154,15 @@ class FastPath(private val tools: Tools) {
             val (tool, input) = make(match.groupValues)
             return run(tool, input)
         }
+        nearA.matchEntire(text)?.let { return run("nearby_places", JSONObject().put("kind", it.groupValues[1]).put("limit", 5)) }
+        nearB.matchEntire(text)?.let { return run("nearby_places", JSONObject().put("kind", it.groupValues[1]).put("limit", 5)) }
+        if (weatherHere.matches(text)) return run("weather")
+        weatherPlace.matchEntire(text)?.let {
+            val place = (it.groupValues[1].ifEmpty { it.groupValues[2] }).trim()
+            if (simpleName(place) && place !in setOf("aaj", "abhi", "kal", "aaj ka", "today")) return run("weather", JSONObject().put("place", place))
+        }
+        if (mapOpen.matches(text)) return run("show_map")
+        if (whereAmI.matches(text)) return run("where_am_i")
         if (today.matches(text)) return run("today_summary")
         if (help.matches(text)) return run("feature_help")
         if (emergency.matches(text)) return run("emergency_message")
@@ -159,6 +183,7 @@ class FastPath(private val tools: Tools) {
         val text = normalize(raw)
         if (text.isEmpty()) return null
         smart(text, onAction)?.let { return it }
+        chatMessage(raw, onAction)?.let { return it }
 
         if (callEnd.matches(text)) return report(tools.execute("end_call", JSONObject()), "end_call", onAction, com.myassistant.data.Lang.pick("कॉल काट दी।", "Call ended."))
         if (callAnswer.matches(text)) return report(tools.execute("answer_call", JSONObject()), "answer_call", onAction, com.myassistant.data.Lang.pick("कॉल उठा ली।", "Call answered."))
@@ -168,8 +193,30 @@ class FastPath(private val tools: Tools) {
             onAction("play_screen_video: ${if (result.ok) "done" else "failed"}")
             return if (result.ok) com.myassistant.data.Lang.pick("वीडियो चला दिया।", "Playing the video.") else result.message
         }
+        com.myassistant.control.AppKnowledge.moveFor(text)?.let { move ->
+            val result = tools.execute("app_action", JSONObject().put("action", move))
+            onAction("app_action $move: ${if (result.ok) "done" else "failed"}")
+            // On a miss return null so the AI (which also knows app_action and read_screen) takes over.
+            return if (result.ok) com.myassistant.data.Lang.pick("हो गया।", "Done.") else null
+        }
+        (ytPlay1.matchEntire(text) ?: ytPlay2.matchEntire(text) ?: ytPlay3.matchEntire(text))?.groupValues?.get(1)?.trim()?.let { query ->
+            val app = if (text.contains("youtube music")) "youtube music" else "youtube"
+            val result = tools.execute("play_song", JSONObject().put("song", query).put("app", app))
+            onAction("play_song: ${if (result.ok) "done" else "failed"}")
+            return if (result.ok) com.myassistant.data.Lang.pick("$query चला दिया।", "Playing $query.") else result.message
+        }
+        if (replaySong.matches(text) || favSong.matches(text)) {
+            val song = if (favSong.matches(text)) tools.music.favorite() else tools.music.last()
+            if (song != null) {
+                val result = tools.execute("play_song", JSONObject().put("song", song.title).put("app", song.app))
+                onAction("play_song: ${if (result.ok) "done" else "failed"}")
+                return if (result.ok) result.message else null
+            }
+            return null
+        }
         songQuery(text)?.let { query ->
-            val result = tools.execute("play_song", JSONObject().put("song", query).put("app", "spotify"))
+            // No app named: the phone plays it where the owner usually listens (learned), Spotify at first.
+            val result = tools.execute("play_song", JSONObject().put("song", query).put("app", ""))
             onAction("play_song: ${if (result.ok) "done" else "failed"}")
             return if (result.ok) com.myassistant.data.Lang.pick("$query चला दिया।", "Playing $query.") else result.message
         }
@@ -209,6 +256,79 @@ class FastPath(private val tools: Tools) {
         return null
     }
 
+
+    // ---- "Deepanshu ko Instagram par message bhej: bhai kya kar raha hai" ----
+    // Parsed here with no AI call; the person comes from Settings > Contacts, so the whole thing is one tool call.
+
+    private val chatApp = "(instagram|insta|ig|इंस्टाग्राम|इंस्टा|whatsapp|whats app|wa|व्हाट्सएप|वाट्सएप|telegram|tg|टेलीग्राम)"
+    private val chatKo = "(?:ko|को|ke liye)"
+    private val chatPar = "(?:par|pe|pr|पर|me|mein|में|se|से|pe)"
+    /** Words that may sit between the app and the message itself ("par message send karo ki ..."). */
+    private val chatLeadWord = "(?:$chatPar|ek|message|msg|dm|text|massage|मैसेज|send|bhej\\w*|bhjo|भेज\\w*|karo|kar|kardo|kro|krdo|kr|कर|करो|likh\\w*|bol\\w*|bata\\w*|do|de|dena|दो|दे)"
+    private val chatLeadOnly = Regex("^(?:$chatLeadWord(?:\\s+|$))*$", RegexOption.IGNORE_CASE)
+    private val chatLeadStart = Regex("^(?:$chatLeadWord(?:\\s+|$))*", RegexOption.IGNORE_CASE)
+    private val chatVerbSeen = Regex("(?i)message|msg|dm|text|massage|मैसेज|send|bhej|भेज|likh|bol|bata|kar|kr|कर")
+    private val chatDelim = Regex("^(.*?)\\s*(?::|\\bki\\b|\\bke liye\\b|\\bsaying\\b)\\s*(.+)$", RegexOption.IGNORE_CASE)
+    private val chatA = Regex("^(?:please\\s+|plz\\s+|zara\\s+)?(.+?)\\s+$chatKo\\s+$chatApp(?=\\s|$)(.*)$", RegexOption.IGNORE_CASE)
+    private val chatB = Regex("^$chatApp\\s+$chatPar\\s+(.+?)\\s+$chatKo(?=\\s|$)(.*)$", RegexOption.IGNORE_CASE)
+    private val chatC = Regex("^(?:send|text|dm|message)\\s+(?:a\\s+message\\s+)?[\"'“]?(.+?)[\"'”]?\\s+to\\s+(.+?)\\s+(?:on|via|using)\\s+$chatApp$", RegexOption.IGNORE_CASE)
+    private val chatD = Regex("^(?:send|text|dm|message)\\s+(.+?)\\s+(?:on|via|using)\\s+$chatApp\\s*(?::|saying|that says)\\s*(.+)$", RegexOption.IGNORE_CASE)
+    private val notAMessage = Regex("^(?:(?:par|pe|me|mein)\\s+)?(?:call|phone|video|voice|status|story|follow|unfollow|block|profile|open|khol)\\b", RegexOption.IGNORE_CASE)
+
+    private fun chatAppName(word: String): String = when (word.lowercase()) {
+        "instagram", "insta", "ig", "इंस्टाग्राम", "इंस्टा" -> "instagram"
+        "telegram", "tg", "टेलीग्राम" -> "telegram"
+        else -> "whatsapp"
+    }
+
+    /** What follows the app word: lead words, then the message. Null when it does not read like "send a message". */
+    private fun chatText(rest: String): String? {
+        val tail = rest.trim()
+        if (tail.isEmpty() || notAMessage.containsMatchIn(tail)) return null
+        chatDelim.matchEntire(tail)?.let { m ->
+            val lead = m.groupValues[1].trim()
+            val explicit = tail.contains(':')
+            if (chatLeadOnly.matches(lead) && (lead.isNotEmpty() || explicit)) return m.groupValues[2].trim().ifEmpty { null }
+        }
+        val lead = chatLeadStart.find(tail)?.value.orEmpty()
+        val message = tail.substring(lead.length).trim()
+        if (lead.isBlank() || message.isEmpty() || !chatVerbSeen.containsMatchIn(lead)) return null
+        return message
+    }
+
+    private suspend fun chatMessage(raw: String, onAction: (String) -> Unit): String? {
+        val line = raw.trim().replace(Regex("\\s+"), " ")
+        if (line.length > 400) return null
+        var app: String? = null
+        var who: String? = null
+        var text: String? = null
+        chatC.matchEntire(line)?.let { m -> text = m.groupValues[1]; who = m.groupValues[2]; app = chatAppName(m.groupValues[3]) }
+        if (app == null) chatD.matchEntire(line)?.let { m ->
+            who = m.groupValues[1]; app = chatAppName(m.groupValues[2]); text = m.groupValues[3]
+        }
+        if (app == null) chatA.matchEntire(line)?.let { m ->
+            text = chatText(m.groupValues[3])
+            if (text != null) { who = m.groupValues[1]; app = chatAppName(m.groupValues[2]) }
+        }
+        if (app == null) chatB.matchEntire(line)?.let { m ->
+            text = chatText(m.groupValues[3])
+            if (text != null) { who = m.groupValues[2]; app = chatAppName(m.groupValues[1]) }
+        }
+        val chat = app ?: return null
+        val person = who?.trim()?.trim('"', '\'')?.takeIf { it.isNotEmpty() && simpleName(it) } ?: return null
+        val message = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        // "send message to X on instagram" names no message yet: the AI asks what to write.
+        if (message.lowercase() in setOf("message", "msg", "a message", "dm", "text", "a text", "mesage")) return null
+        val result = tools.execute("message_contact", JSONObject().put("app", chat).put("name", person).put("text", message))
+        onAction("message_contact: ${if (result.ok) "done" else "failed"}")
+        val shown = person.replaceFirstChar { it.uppercase() }
+        val appLabel = chat.replaceFirstChar { it.uppercase() }
+        return when {
+            result.ok -> com.myassistant.data.Lang.pick("$shown को $appLabel पर भेज दिया।", "Sent to $shown on $appLabel.")
+            result.message.contains("did not confirm") -> com.myassistant.data.Lang.pick("ठीक है, नहीं भेजा।", "Okay, I did not send it.")
+            else -> result.message
+        }
+    }
 
     // ---- quick tasks: alarm, timer, reminder, volume, switches, lists, spending, water ----
     // Everything here is anchored or short, so a long sentence still goes to the AI.

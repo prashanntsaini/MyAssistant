@@ -145,6 +145,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         OpenAiAgentLoop(openAiClient, tools, history) { claudeLoop.systemPrompt(it) }
     )
     private val fastPath = FastPath(tools)
+    /** Mevora's own fast learner: turns what the AI did once into a rule that runs instantly next time. */
+    private val learned = com.myassistant.agent.LearnedRules(app)
     /** The small helper on the phone: fixes spelling, answers time, date, battery and similar by itself. */
     private val localBrain = com.myassistant.agent.LocalBrain(app)
     /** The small AI model on this phone (needs a model file chosen in Settings). */
@@ -901,11 +903,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         if (hands) continue
                         break
                     }
+                    val feedback = learned.feedback(command, tools.music)
+                    if (feedback != null) {
+                        say(command, feedback, actions)
+                        if (hands) continue
+                        break
+                    }
                     // What the microphone heard: the owner's own fixes first, then the built-in dictionary (never touching taught words).
                     if (typed == null) command = com.myassistant.data.Dictionary.fix(speech.corrections.apply(command), speech.corrections.rightWords().map { it.lowercase() }.toSet())
                     command = Spelling.fixNames(command)
                     actions.clear()
                     tools.callStarted = false
+                    synchronized(tools.recent) { tools.recent.clear() }
                     ui.newCommand(current)
                     tools.disabled = SkillCatalog.disabledTools(current.disabledSkills)
                     state.update { it.copy(status = Status.THINKING, partial = Lang.roman(command), activity = "Understanding your message…", streaming = "") }
@@ -945,7 +954,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     } else if (file != null) {
                         if (agent.usable(current).isEmpty()) Lang.pick("Settings > Server में अपना token डालो।", "Add your token in Settings > Server.")
                         else agent.run(file.addTo(command), current, "") { noteAction(actions, it) }
-                    } else (if (current.quickTasks) (localBrain.answer(command, current.assistantName) ?: fastPath.tryHandle(command) { noteAction(actions, it) }) else null)
+                    } else (if (current.quickTasks) (localBrain.answer(command, current.assistantName) ?: fastPath.tryHandle(command) { noteAction(actions, it) } ?: learned.tryHandle(command, tools) { noteAction(actions, it) }) else null)
                         ?.also { quickDone = true }
                         ?: if (current.offlineOnly || !isOnline() || agent.usable(current).isEmpty()) {
                             // The online AI cannot be reached (or has no token): the model on the phone takes over.
@@ -962,6 +971,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 } else throw e
                             }
                         }
+                    // One example is enough: if the AI ran exactly one safe action, remember the sentence for next time.
+                    if (!quickDone && file == null && macro == null) {
+                        learned.learnFrom(command, synchronized(tools.recent) { tools.recent.toList() })
+                    }
                     if (tools.callStarted) {
                         record(command, reply, actions)
                         break

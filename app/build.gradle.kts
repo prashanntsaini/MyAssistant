@@ -12,8 +12,8 @@ android {
         applicationId = "com.myassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 56
-        versionName = "5.6"
+        versionCode = 57
+        versionName = "5.7"
     }
 
     // Public release signing. The keystore never lives in the repo: CI decodes it from a secret and sets these variables.
@@ -66,4 +66,6 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.47")
     // Small AI model that runs on the phone itself (Google MediaPipe LLM Inference). The model file is chosen in Settings.
     implementation("com.google.mediapipe:tasks-genai:0.10.24")
+    // The map inside the app (OpenStreetMap tiles, no account and no API key).
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 }
